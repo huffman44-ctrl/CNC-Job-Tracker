@@ -802,24 +802,24 @@ function vlOrderFromRow_(row, cols) {
 function vlReadOrderRows_(wanted) {
   const ss = SpreadsheetApp.openById(FEED_SPREADSHEET_ID);
   const sheet = ss.getSheetByName(ORDER_LOG_TAB);
-  if (!sheet) return { error: 'Order Log tab not found' };
+  if (!sheet) return { error: 'The CRM copy has no Order Log tab' };
   const values = sheet.getDataRange().getValues();
   const ms = feedTimeMs_(values.length && values[0] ? values[0][0] : '');
   const age = ms == null ? null : Date.now() - ms;
   if (age == null || age > FEED_STALE_MS || age < -VL_FUTURE_SLACK_MS) return { error: VL_STALE_ERROR };
   const header = values[ORDER_LOG_HEADER_ROW - 1];
-  if (!header) return { error: 'Order Log has no header row' };
+  if (!header) return { error: 'The CRM copy has no header row' };
   const positional = [[1, 'B', VL_ORDERNUM_HEADER], [4, 'E', VL_VAN_HEADER], [5, 'F', VL_ASSEMBLY_HEADER]];
   for (let p = 0; p < positional.length; p++) {
     if (vlNorm_(header[positional[p][0]]) !== vlNorm_(positional[p][2])) {
-      return { error: 'Order Log column ' + positional[p][1] + ' is not "' + positional[p][2] + '" — the columns have moved' };
+      return { error: 'CRM copy column ' + positional[p][1] + ' is not "' + positional[p][2] + '" — the columns have moved' };
     }
   }
   const cols = {};
   try {
     [['delivery', VL_DELIVERY_HEADER], ['crate', VL_CRATE_HEADER], ['invoice', VL_INVOICE_HEADER]].forEach(function (pair) {
       const c = vlFindHeaderCol_(header, pair[1]);
-      if (c === -1) throw new Error('Order Log: no "' + pair[1] + '" column');
+      if (c === -1) throw new Error('CRM copy: no "' + pair[1] + '" column');
       cols[pair[0]] = c;
     });
   } catch (err) {
@@ -853,7 +853,7 @@ function vanlabOrder(body) {
   const read = vlReadOrderRows_(wanted);
   if (read.error) return { ok: false, error: read.error };
   if (read.matches.length === 0) return { ok: true, notFound: true };
-  if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the Order Log' };
+  if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the CRM copy' };
   return { ok: true, order: vlOrderFromRow_(read.matches[0].row, read.cols) };
 }
 
@@ -872,8 +872,8 @@ function vanlabSetInvoice(body) {
     lock.waitLock(30000);
     const read = vlReadOrderRows_(wanted);
     if (read.error) return { ok: false, error: read.error };
-    if (read.matches.length === 0) return { ok: false, error: 'Order ' + wanted + ' not found in the Order Log' };
-    if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the Order Log' };
+    if (read.matches.length === 0) return { ok: false, error: 'Order ' + wanted + ' not found in the CRM copy' };
+    if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the CRM copy' };
     const have = vlSetDecision_(read.matches[0].row[read.cols.invoice], invoice);
     if (have === 'same') return { ok: true, written: false };
     if (have === 'conflict') return { ok: false, error: 'The CRM already shows invoice ' + cellText_(read.matches[0].row[read.cols.invoice]) + ' for this order' };

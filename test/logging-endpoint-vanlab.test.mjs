@@ -294,7 +294,7 @@ test('vanlabOrder found: parsed fields, no customer anywhere', () => {
 test('vanlabOrder: not found, two rows, missing orderNum, missing header, missing tab', () => {
   assert.deepEqual(plain(load().vanlabOrder({ idToken: 'T', orderNum: '9999' })), { ok: true, notFound: true });
   const dup = orderLogGrid([['', '1213', 'Other Person', '', '30 x', '1', 'Ship', 'Yes', '']]);
-  assert.deepEqual(plain(load({ grid: dup }).vanlabOrder({ idToken: 'T', orderNum: '1213' })), { ok: false, error: 'Order 1213 is on 2 rows of the Order Log' });
+  assert.deepEqual(plain(load({ grid: dup }).vanlabOrder({ idToken: 'T', orderNum: '1213' })), { ok: false, error: 'Order 1213 is on 2 rows of the CRM copy' });
   assert.deepEqual(plain(load().vanlabOrder({ idToken: 'T' })), { ok: false, error: 'missing orderNum' });
   const hdr = ['', ORDERNUM_H, 'Customer', '', VAN_H, ASSEMBLY_H, DELIVERY_H, CRATE_H, 'Something else'];
   const r = plain(load({ grid: orderLogGrid([], hdr) }).vanlabOrder({ idToken: 'T', orderNum: '1213' }));
@@ -302,7 +302,7 @@ test('vanlabOrder: not found, two rows, missing orderNum, missing header, missin
   assert.match(r.error, /GB Invoice #/);
   const t = plain(load({ orderTab: null }).vanlabOrder({ idToken: 'T', orderNum: '1213' }));
   assert.equal(t.ok, false);
-  assert.match(t.error, /Order Log tab not found/);
+  assert.match(t.error, /The CRM copy has no Order Log tab/);
 });
 
 test('vanlabOrder reads only the Sticker Feed, never the cost sheet or the Order Log', () => {
@@ -407,7 +407,7 @@ test('vanlabSetInvoice: a digit string is accepted and appended as a number', ()
 
 test('vanlabSetInvoice: not found, two rows, bad invoice numbers; lock released on refusal', () => {
   const g = load();
-  assert.deepEqual(sendInv(g, '9999', 3627), { ok: false, error: 'Order 9999 not found in the Order Log' });
+  assert.deepEqual(sendInv(g, '9999', 3627), { ok: false, error: 'Order 9999 not found in the CRM copy' });
   assert.deepEqual(plain(g._events), ['wait:30000', 'release']);
   const dup = orderLogGrid([['', '1213', 'Other Person', '', '30 x', '1', 'Ship', 'Yes', '']]);
   const d = load({ grid: dup });
@@ -492,7 +492,7 @@ test('header guard: an inserted column (email in E) is refused and never returne
   for (const [name, extra] of [['vanlabOrder', {}], ['vanlabSetInvoice', { invoiceNumber: 3627 }]]) {
     const g = load({ grid });
     const r = plain(g[name]({ idToken: 'T', orderNum: '1213', ...extra }));
-    assert.deepEqual(r, { ok: false, error: 'Order Log column E is not "Customer Van" — the columns have moved' });
+    assert.deepEqual(r, { ok: false, error: 'CRM copy column E is not "Customer Van" — the columns have moved' });
     assert.ok(!JSON.stringify(r).includes('jane@example.test'));
     assert.ok(!JSON.stringify(r).includes('Customer Email'));
     assert.equal(g._writes.length, 0);
@@ -501,9 +501,9 @@ test('header guard: an inserted column (email in E) is refused and never returne
 
 test('header guard names the letter and expected header for B and F', () => {
   const b = orderLogGrid(); b[3][1] = 'Order #';
-  assert.equal(load({ grid: b }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).error, 'Order Log column B is not "VanLab Order Number" — the columns have moved');
+  assert.equal(load({ grid: b }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).error, 'CRM copy column B is not "VanLab Order Number" — the columns have moved');
   const f = orderLogGrid(); f[3][5] = 'Assembly';
-  assert.equal(load({ grid: f }).vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 5 }).error, 'Order Log column F is not "Kit Level/Assembly Number (Link)" — the columns have moved');
+  assert.equal(load({ grid: f }).vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 5 }).error, 'CRM copy column F is not "Kit Level/Assembly Number (Link)" — the columns have moved');
 });
 
 test('header guard tolerates spacing and case in the headers', () => {
