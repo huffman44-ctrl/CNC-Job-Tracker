@@ -58,6 +58,9 @@ function doPost(e) {
     if (body.action === 'getPackingPdf') return jsonOut(getPackingPdf(body));
     if (body.action === 'uploadDoc')   return jsonOut(uploadDoc(body));
     if (body.action === 'getDoc')      return jsonOut(getDoc(body));
+    if (body.action === 'vanlabPrices')     return jsonOut(vanlabPrices(body));
+    if (body.action === 'vanlabOrder')      return jsonOut(vanlabOrder(body));
+    if (body.action === 'vanlabSetInvoice') return jsonOut(vanlabSetInvoice(body));
     return jsonOut({ ok: false, error: 'unknown action' });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
@@ -618,4 +621,242 @@ function verifyFirebaseIdToken(idToken) {
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * VanLab billing actions (CNC_WebApp ticket 03). Owner-only: the tracker's VanLab bill reads the
+ * cost sheet's "Tracker prices" tab (vanlabPrices), one Order Log row (vanlabOrder), and writes
+ * the QuickBooks invoice number into ONE Order Log cell (vanlabSetInvoice). Each action checks
+ * its constants are pasted, verifies the Firebase ID token, then demands an OWNER_UIDS uid.
+ * Never returns the customer name, email or any column not listed below.
+ * Everything here is self-contained: paste only these constants and functions into the live script.
+ */
+const COST_SHEET_SPREADSHEET_ID = 'PASTE_COST_SHEET_SPREADSHEET_ID';
+const TRACKER_PRICES_TAB        = 'Tracker prices';
+const VL_DELIVERY_HEADER = 'Ship/ Collection/ Install';
+const VL_CRATE_HEADER    = 'Shipping Crate RQD?';
+const VL_INVOICE_HEADER  = 'GB Invoice #';
+// orderFields_ reads columns B, E, F by POSITION. These are the row-4 headers those positions must
+// carry; if a column is inserted the guard in vlReadOrderRows_ refuses instead of returning wrong data.
+const VL_ORDERNUM_HEADER = 'VanLab Order Number';
+const VL_VAN_HEADER      = 'Customer Van';
+const VL_ASSEMBLY_HEADER = 'Kit Level/Assembly Number (Link)';
+
+// Placeholder check, then sign-in, then owner. Returns null when the caller may proceed.
+function vlGate_(body, sheetId) {
+  if (sheetId.startsWith('PASTE') || FIREBASE_API_KEY.startsWith('PASTE')) {
+    return { ok: false, error: 'endpoint not configured: VanLab billing constants are still placeholders' };
+  }
+  const auth = verifyFirebaseIdToken(body.idToken);
+  if (!auth.ok) return auth;
+  if (OWNER_UIDS.indexOf(auth.uid) === -1) return { ok: false, error: 'owner only' };
+  return null;
+}
+
+// Header / label compare key: text, all whitespace removed, lower case.
+function vlNorm_(s) {
+  return String(s == null ? '' : s).replace(/\s+/g, '').toLowerCase();
+}
+
+// A finite number or null. Never Number(): Number('') is 0 and a blank price must stay blank.
+function vlNumOrNull_(v) {
+  return (typeof v === 'number' && isFinite(v)) ? v : null;
+}
+
+// 0-based column of the header named `name`; -1 when absent; throws when named twice.
+function vlFindHeaderCol_(headerRow, name) {
+  const want = vlNorm_(name);
+  let found = -1;
+  for (let i = 0; i < headerRow.length; i++) {
+    if (vlNorm_(headerRow[i]) !== want) continue;
+    if (found !== -1) throw new Error('Two columns are named "' + name + '"');
+    found = i;
+  }
+  return found;
+}
+
+function vlParseDelivery_(v) {
+  const n = vlNorm_(v);
+  if (n === 'ship') return 'ship';
+  if (n === 'collect' || n === 'collection') return 'pickup';
+  if (n === 'install') return 'install';
+  return null;
+}
+
+function vlParseCrate_(v) {
+  const n = vlNorm_(v);
+  if (n === 'yes') return true;
+  if (n === 'no') return false;
+  return null;
+}
+
+// 'write' (cell blank) | 'same' (already this number) | 'conflict' (holds something else).
+function vlSetDecision_(cellValue, invoiceNumber) {
+  const have = cellText_(cellValue);
+  if (have === '') return 'write';
+  return have === String(invoiceNumber) ? 'same' : 'conflict';
+}
+
+// The tab's grid -> { rates, vans } in the shape js/vanlab-pricing.js priceOrder takes.
+function vlReadPrices_(values) {
+  const rateLabels = [
+    ['Cutting, per sheet', 'cutPerSheet'],
+    ['Crate plywood, per sheet', 'cratePlywoodPerSheet'],
+    ['Crate plywood sheets per crate', 'cratePlywoodSheets'],
+    ['Re-CAM, per hour', 'recamPerHour'],
+  ];
+  const rates = {};
+  rateLabels.forEach(function (pair) {
+    const want = vlNorm_(pair[0]);
+    let hit = -1;
+    for (let i = 0; i < values.length; i++) {
+      if (vlNorm_(values[i][0]) !== want) continue;
+      if (hit !== -1) throw new Error('Tracker prices: "' + pair[0] + '" is in column A twice');
+      hit = i;
+    }
+    if (hit === -1) throw new Error('Tracker prices: no "' + pair[0] + '" row in column A');
+    rates[pair[1]] = vlNumOrNull_(values[hit][1]);
+  });
+
+  let headerIdx = -1;
+  for (let i = 0; i < values.length; i++) {
+    if (vlNorm_(values[i][0]) === 'vannumber') { headerIdx = i; break; }
+  }
+  if (headerIdx === -1) throw new Error('Tracker prices: no "Van number" header row');
+  const header = values[headerIdx];
+  const col = {};
+  [['vanKey', 'Van number'], ['vanName', 'Van'], ['pricedAs', 'Priced as (Sheet1 column)'],
+   ['hardware', 'Hardware'], ['laborShip', 'Labor, ship or pickup'], ['laborInstall', 'Labor, install'],
+   ['crateSheets', 'Crate sheets']].forEach(function (pair) {
+    const c = vlFindHeaderCol_(header, pair[1]);
+    if (c === -1) throw new Error('Tracker prices: no "' + pair[1] + '" column');
+    col[pair[0]] = c;
+  });
+
+  const vans = {};
+  for (let i = headerIdx + 1; i < values.length; i++) {
+    const row = values[i];
+    const vanKey = cellText_(row[col.vanKey]);
+    if (!vanKey) continue;
+    if (Object.prototype.hasOwnProperty.call(vans, vanKey)) {
+      throw new Error('Tracker prices: van number ' + vanKey + ' is on two rows');
+    }
+    vans[vanKey] = {
+      vanKey: vanKey,
+      vanName: cellText_(row[col.vanName]),
+      pricedAs: cellText_(row[col.pricedAs]),
+      hardware: vlNumOrNull_(row[col.hardware]),
+      laborShip: vlNumOrNull_(row[col.laborShip]),
+      laborInstall: vlNumOrNull_(row[col.laborInstall]),
+      crateSheets: vlNumOrNull_(row[col.crateSheets]),
+    };
+  }
+  return { rates: rates, vans: vans };
+}
+
+// One Order Log row -> the billing fields only (no customer).
+function vlOrderFromRow_(row, cols) {
+  const f = orderFields_(row);
+  const inv = cellText_(row[cols.invoice]);
+  return {
+    orderNum: f.orderNum,
+    vanKey: f.vanKey,
+    vanRaw: f.vanRaw,
+    assembly: f.assembly,
+    delivery: vlParseDelivery_(row[cols.delivery]),
+    crateRequired: vlParseCrate_(row[cols.crate]),
+    gbInvoice: inv === '' ? null : inv,
+  };
+}
+
+// Reads the Order Log and collects EVERY row for the order. Returns
+// { error } | { sheet, cols, matches: [{ index, row }] } where index is the 0-based grid index.
+function vlReadOrderRows_(wanted) {
+  const sheet = SpreadsheetApp.openById(ORDER_LOG_SPREADSHEET_ID).getSheetByName(ORDER_LOG_TAB);
+  if (!sheet) return { error: 'Order Log tab not found' };
+  const values = sheet.getDataRange().getValues();
+  const header = values[ORDER_LOG_HEADER_ROW - 1];
+  if (!header) return { error: 'Order Log has no header row' };
+  const positional = [[1, 'B', VL_ORDERNUM_HEADER], [4, 'E', VL_VAN_HEADER], [5, 'F', VL_ASSEMBLY_HEADER]];
+  for (let p = 0; p < positional.length; p++) {
+    if (vlNorm_(header[positional[p][0]]) !== vlNorm_(positional[p][2])) {
+      return { error: 'Order Log column ' + positional[p][1] + ' is not "' + positional[p][2] + '" \u2014 the columns have moved' };
+    }
+  }
+  const cols = {};
+  try {
+    [['delivery', VL_DELIVERY_HEADER], ['crate', VL_CRATE_HEADER], ['invoice', VL_INVOICE_HEADER]].forEach(function (pair) {
+      const c = vlFindHeaderCol_(header, pair[1]);
+      if (c === -1) throw new Error('Order Log: no "' + pair[1] + '" column');
+      cols[pair[0]] = c;
+    });
+  } catch (err) {
+    return { error: String(err && err.message ? err.message : err) };
+  }
+  const matches = [];
+  for (let i = ORDER_LOG_HEADER_ROW; i < values.length; i++) {
+    const orderNum = cellText_(values[i][1]);
+    if (orderNum && normalizeOrderId(orderNum) === wanted) matches.push({ index: i, row: values[i] });
+  }
+  return { sheet: sheet, cols: cols, matches: matches, width: header.length };
+}
+
+function vanlabPrices(body) {
+  const refused = vlGate_(body, COST_SHEET_SPREADSHEET_ID);
+  if (refused) return refused;
+  const sheet = SpreadsheetApp.openById(COST_SHEET_SPREADSHEET_ID).getSheetByName(TRACKER_PRICES_TAB);
+  if (!sheet) return { ok: false, error: 'Tracker prices tab not found' };
+  try {
+    return { ok: true, prices: vlReadPrices_(sheet.getDataRange().getValues()) };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+function vanlabOrder(body) {
+  const refused = vlGate_(body, ORDER_LOG_SPREADSHEET_ID);
+  if (refused) return refused;
+  const wanted = normalizeOrderId(body.orderNum);
+  if (!wanted) return { ok: false, error: 'missing orderNum' };
+  const read = vlReadOrderRows_(wanted);
+  if (read.error) return { ok: false, error: read.error };
+  if (read.matches.length === 0) return { ok: true, notFound: true };
+  if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the Order Log' };
+  return { ok: true, order: vlOrderFromRow_(read.matches[0].row, read.cols) };
+}
+
+function vanlabSetInvoice(body) {
+  const refused = vlGate_(body, ORDER_LOG_SPREADSHEET_ID);
+  if (refused) return refused;
+  const wanted = normalizeOrderId(body.orderNum);
+  if (!wanted) return { ok: false, error: 'missing orderNum' };
+  const raw = body.invoiceNumber;
+  const text = typeof raw === 'number' ? String(raw) : (typeof raw === 'string' ? raw.trim() : '');
+  const invoice = /^\d{1,6}$/.test(text) ? Number(text) : 0;
+  if (invoice < 1 || invoice > 999999) return { ok: false, error: 'bad invoiceNumber' };
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    const read = vlReadOrderRows_(wanted);
+    if (read.error) return { ok: false, error: read.error };
+    if (read.matches.length === 0) return { ok: false, error: 'Order ' + wanted + ' not found in the Order Log' };
+    if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the Order Log' };
+    const hit = read.matches[0];
+    const rowNumber = hit.index + 1;   // the grid starts at sheet row 1
+    const first = vlSetDecision_(hit.row[read.cols.invoice], invoice);
+    if (first === 'same') return { ok: true, written: false };
+    if (first === 'conflict') return { ok: false, error: 'GB Invoice # already holds ' + cellText_(hit.row[read.cols.invoice]) };
+    // Re-read just this row: a person may have edited or re-sorted the sheet since the big read.
+    const fresh = read.sheet.getRange(rowNumber, 1, 1, read.width).getValues()[0] || [];
+    if (normalizeOrderId(cellText_(fresh[1])) !== wanted) return { ok: false, error: 'The Order Log changed while writing \u2014 try again' };
+    const have = fresh[read.cols.invoice];
+    const decision = vlSetDecision_(have, invoice);
+    if (decision === 'same') return { ok: true, written: false };
+    if (decision === 'conflict') return { ok: false, error: 'GB Invoice # already holds ' + cellText_(have) };
+    read.sheet.getRange(rowNumber, read.cols.invoice + 1).setValue(invoice);
+    SpreadsheetApp.flush();   // push the write out before the lock is released
+    return { ok: true, written: true };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
 }

@@ -92,7 +92,7 @@ async function main() {
   const ownerInit = (page, extra = {}) => page.evaluate(async (extra) => {
     Features._setForTests({ ...Features.defaults('t@x'), jobCard: { on: true, users: ['t@x'] }, billing: { on: true, users: ['t@x'] }, ...extra }, 't@x');
     await OwnerStore.loadAll(); OwnerStore.onChange(rerenderCurrent);
-    InvoiceStore.init(null, { getIdToken: async () => 't', upsertLogRows: (rows, token) => Endpoint.upsertLogRows(rows, token), hasDatabase: () => false });
+    InvoiceStore.init(null, { getIdToken: async () => 't', upsertLogRows: (rows, token) => Endpoint.upsertLogRows(rows, token), vanlabSetInvoice: (o, n, token) => Endpoint.vanlabSetInvoice(o, n, token), hasDatabase: () => false });
     await InvoiceStore.loadAll(); InvoiceStore.onChange(rerenderCurrent);
     window.__origUpsert = Endpoint.upsertLogRows;
     window.__origLock = InvoiceStore.lockAndCreate;

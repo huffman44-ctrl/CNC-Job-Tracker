@@ -2,7 +2,8 @@
  * js/pricing.js — the ONE place that knows what makes two sheets "the same design", how an
  * Aspire time is read, and what a sheet's cut date is. Phase 1 (2026-10-04 spec §8.1, §12.1)
  * shipped these helpers.
- * Phase 2: priceInvoice() — the ONLY place money is computed. Nothing else in the app does price math.
+ * Phase 2: priceInvoice() — the ONLY place studio money is computed. Nothing else in the app does studio price math
+ * (the one exception is the VanLab kit bill, which lives in js/vanlab-pricing.js).
  * 2026-10-06: the labor minimum is charged once per job across bills (`priorLaborHours`).
  * Pure: no DOM, no Firestore, no Date.now() — callers pass dates.
  * Browser global `Pricing`; module.exports for node --test.
@@ -98,7 +99,7 @@ const Pricing = (() => {
     return out;
   }
 
-  /* -- Phase 2: the price engine (spec 8). Money lives ONLY here. -- */
+  /* -- Phase 2: the price engine (spec 8). Studio money lives ONLY here (VanLab kit bills: js/vanlab-pricing.js). -- */
   const TURNAROUND_LABEL = { standard: 'Standard', rush48: '48-hour rush', rush24: '24-hour rush' };
   const PRICE_KEYS = ['handlingFirst', 'handlingRepeat', 'hourlyRate', 'weekendRate', 'cutMinimum', 'roundTo'];
 

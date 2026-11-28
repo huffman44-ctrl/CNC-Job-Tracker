@@ -23,7 +23,10 @@ CNC_WebApp/
 ├── js/features.js               — Features: owner switches; gate owner UI on Features.on(<key>), never isOwner() alone
 ├── js/pricing.js                — Pricing: priceInvoice() is the ONLY place price math lives
 ├── js/invoice-lines.js          — InvoiceLines: words + QuickBooks columns/CSV only, no arithmetic
+├── js/vanlab-pricing.js         — VanlabPricing: priceOrder() is the ONLY place VanLab kit-bill math lives (pure; registers the vanlab* line types)
 ├── js/invoice-store.js          — InvoiceStore: invoice lifecycle planners + transaction executor
+├── js/vanlab-billing-model.js   — VanlabBillingModel: pure VanLab card model (one row per ORDER, row states, invoice draft); no money math — every dollar from VanlabPricing.priceOrder()
+├── js/vanlab-card.js            — VanlabCard: the VanLab card on Billing — per-visit state (cost-sheet prices, Order Log lookups, unsaved choices) + pure cardHtml(); display and wiring only, every figure from VanlabBillingModel
 ├── js/billing-model.js          — BillingModel: pure Billing-screen model; every dollar from Pricing.priceInvoice()
 ├── js/billing.js                — BillingScreen: owners-only Billing screen (weekly rhythm + hand mode)
 ├── js/invoice-screen.js         — InvoiceScreen: lock THEN download QuickBooks file → Imported OK / Cancel
@@ -36,6 +39,7 @@ CNC_WebApp/
 ├── js/settings.js               — Settings screen (owners) + pure SettingsValidate
 ├── tools/browser-check-phase1.mjs — Playwright pass in PASTE mode (owner vs Collin) → `SUITE: PASS`
 ├── tools/browser-check-phase2.mjs — Playwright pass in PASTE mode: owner billing end to end → `SUITE: PASS`
+├── tools/browser-check-vanlab.mjs — Playwright pass in PASTE mode: VanLab kit billing (Settings, the VanLab card, lock / Imported OK / Cancel) with the VanLab Endpoint calls stubbed → `SUITE: PASS`
 ├── tools/emulator-check-phase2.mjs — real stores vs real rules in Firestore emulator. EMULATOR ONLY
 ├── tools/build-pricing-fixtures.mjs — one-off: pricing fixtures with FAKE customer names (repo is public)
 ├── test/helpers/fake-firestore.cjs — in-memory fake Firestore for tests; defines no tests
@@ -58,7 +62,7 @@ CNC_WebApp/
 3. **Also overwrite the copy's `js/endpoint-config.js`** with `const ENDPOINT_CONFIG = { url: 'PASTE_URL', token: 'x' };` — the tracked file holds the LIVE Apps Script URL and token (GitHub Pages serves it), so without this an upload in the copy calls the real `archiveSheet` and writes into the Drive archive. `Endpoint.enabled()` is false once the URL starts with PASTE.
 4. `initApp()` in app.js (~line 2670, search `startsWith('PASTE')`) checks `FIREBASE_CONFIG.projectId.startsWith('PASTE')` and skips Firebase entirely when true, falling back to in-memory-only mode — uploads, completions, and deletes stay local to that browser tab with zero risk to prod data.
 5. Owner screens in a PASTE copy: there is no sign-in, so `Features` never loads. In the console run `Features._setForTests(Features.defaults('t@x'), 't@x'); OwnerStore.loadAll().then(() => { OwnerStore.onChange(rerenderCurrent); applyFeatureNav(); rerenderCurrent(); })` (add `jobCard: { on: true, users: ['t@x'] }` to the state for the job-card panel). `node tools/browser-check-phase1.mjs` does all of this headlessly.
-6. Owner billing in a PASTE copy: `loadOwnerStateThen` (which calls `InvoiceStore.init`) never runs without sign-in, so the stub must also start InvoiceStore. Console: `Features._setForTests({ ...Features.defaults('t@x'), jobCard: { on: true, users: ['t@x'] }, billing: { on: true, users: ['t@x'] } }, 't@x'); OwnerStore.loadAll().then(async () => { OwnerStore.onChange(rerenderCurrent); InvoiceStore.init(null, { getIdToken: async () => 't', upsertLogRows: (rows, token) => Endpoint.upsertLogRows(rows, token), hasDatabase: () => false }); await InvoiceStore.loadAll(); InvoiceStore.onChange(rerenderCurrent); applyFeatureNav(); rerenderCurrent(); })`. `node tools/browser-check-phase2.mjs` does this headlessly. Transactions + rules need the emulator: `tools/emulator-check-phase2.mjs` (emulator only — it refuses otherwise; command in its header, run from the HQ worktree).
+6. Owner billing in a PASTE copy: `loadOwnerStateThen` (which calls `InvoiceStore.init`) never runs without sign-in, so the stub must also start InvoiceStore. Console: `Features._setForTests({ ...Features.defaults('t@x'), jobCard: { on: true, users: ['t@x'] }, billing: { on: true, users: ['t@x'] } }, 't@x'); OwnerStore.loadAll().then(async () => { OwnerStore.onChange(rerenderCurrent); InvoiceStore.init(null, { getIdToken: async () => 't', upsertLogRows: (rows, token) => Endpoint.upsertLogRows(rows, token), vanlabSetInvoice: (o, n, token) => Endpoint.vanlabSetInvoice(o, n, token), hasDatabase: () => false }); await InvoiceStore.loadAll(); InvoiceStore.onChange(rerenderCurrent); applyFeatureNav(); rerenderCurrent(); })`. `node tools/browser-check-phase2.mjs` does this headlessly. Transactions + rules need the emulator: `tools/emulator-check-phase2.mjs` (emulator only — it refuses otherwise; command in its header, run from the HQ worktree). The VanLab card in a PASTE copy also needs `Endpoint.vanlabPrices` / `Endpoint.vanlabOrder` / `Endpoint.vanlabSetInvoice` (and `Auth.getIdToken`) stubbed in the page, or every call answers null / "not signed in" — see `tools/browser-check-vanlab.mjs`.
 
 If you ever suspect a test run touched production, check the `sheets` collection for unexpected docs by filename and delete them immediately — don't leave fake data mixed into real operator records.
 

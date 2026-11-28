@@ -154,7 +154,18 @@ const SettingsValidate = (() => {
     return { ok: true, doc: { seedNumber: Number(seedText), weekEndingDay: Number(dayText), defaultDue: f.defaultDue, billingStartDate: bs || null } };
   }
 
-  return { validatePrices, validateLaborTypes, validateMaterials, newMaterialId, validateQbItems, validateInvoicing, newLaborTypeId, pctToFraction, fractionToPct };
+  // The VanLab start date: blank clears it; otherwise a real calendar date (round-trip) in 2026 or later.
+  function vanlabStart(v) {
+    const t = String(v == null ? '' : v).trim();
+    if (t === '') return { ok: true, value: null };
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+    const d = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const real = !!m && d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+    if (!real || t < '2026-01-01') return fail('VanLab start date must be a real date in 2026 or later — not saved.');
+    return { ok: true, value: t };
+  }
+
+  return { vanlabStart, validatePrices, validateLaborTypes, validateMaterials, newMaterialId, validateQbItems, validateInvoicing, newLaborTypeId, pctToFraction, fractionToPct };
 })();
 
 const SettingsScreen = (() => {
@@ -260,13 +271,15 @@ const SettingsScreen = (() => {
     const customers = Storage.getCustomers();
     if (!customers.length) { els.customers.innerHTML = '<p class="settings-card-hint">No customers yet — add them in Manage Customers.</p>'; return; }
     const ok = OwnerStore.loaded('customerBilling');
-    const lists = Object.keys(OwnerStore.pricing().lists || {});
+    const lists = Object.keys(OwnerStore.pricing().lists || {}).filter(n => n !== 'vanlab');   // 'vanlab' is the always-offered switch below, not a pricing list
     els.customers.innerHTML = customers.map(c => {
       const cb = OwnerStore.getCustomerBilling(c.key);
       const outside = !!(cb && cb.billedOutsideApp);
       const cur = (cb && cb.priceList) || 'standard';
       const cadence = BillingModel.cadenceOf(cb);
-      const names = lists.includes(cur) ? lists : [...lists, cur];
+      const isVanlab = cur === 'vanlab';
+      const names = lists.includes(cur) || isVanlab ? lists : [...lists, cur];
+      const vlStart = cb && typeof cb.vanlabStart === 'string' ? cb.vanlabStart : '';
       const defaults = (cb && cb.defaultMaterialByThickness) || {};
       const chips = Object.keys(defaults).sort((x, y) => Number(x) - Number(y)).map(t => {
         const d = defaults[t] || {};
@@ -275,8 +288,10 @@ const SettingsScreen = (() => {
       }).join('');
       return `<div class="settings-customer"><div class="settings-customer-top"><span>${escHtml(c.name)}</span>
         <label><input type="checkbox" data-customer="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${outside ? 'checked' : ''} ${ok ? '' : 'disabled'}> Billed outside this app</label>
-        <label>Price list <select class="form-input" data-pricelist="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${ok ? '' : 'disabled'}>${names.map(n => `<option value="${escHtml(n)}" ${n === cur ? 'selected' : ''}>${escHtml(n)}</option>`).join('')}</select></label>
-        <label>Billing <select class="form-input" data-cadence="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${ok ? '' : 'disabled'}><option value="weekly" ${cadence === 'weekly' ? 'selected' : ''}>Weekly</option><option value="toDate" ${cadence === 'toDate' ? 'selected' : ''}>Everything to date</option></select></label></div>
+        <label>Price list <select class="form-input" data-pricelist="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${ok ? '' : 'disabled'}>${names.map(n => `<option value="${escHtml(n)}" ${n === cur ? 'selected' : ''}>${escHtml(n)}</option>`).join('')}<option value="vanlab" ${isVanlab ? 'selected' : ''}>VanLab kits</option></select></label>
+        ${isVanlab
+    ? `<label>VanLab bills start on <input type="date" class="form-input" data-vanlabstart="${escHtml(c.key)}" data-name="${escHtml(c.name)}" value="${escHtml(vlStart)}" ${ok ? '' : 'disabled'}></label><button type="button" class="btn btn-outline btn-sm" data-vanlabstart-save="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${ok ? '' : 'disabled'}>Save</button><span class="settings-card-hint">Sheets cut before this date were billed by hand and never show.</span>`
+    : `<label>Billing <select class="form-input" data-cadence="${escHtml(c.key)}" data-name="${escHtml(c.name)}" ${ok ? '' : 'disabled'}><option value="weekly" ${cadence === 'weekly' ? 'selected' : ''}>Weekly</option><option value="toDate" ${cadence === 'toDate' ? 'selected' : ''}>Everything to date</option></select></label>`}</div>
         <div class="settings-chips">Remembered material: ${chips || 'none yet'}</div></div>`;
     }).join('');
   }
@@ -296,7 +311,8 @@ const SettingsScreen = (() => {
         setStatus(`${cad.dataset.name}: billed ${value === 'toDate' ? 'everything to date' : 'weekly'}.`);
       } else {
         await OwnerStore.mutateCustomerBilling(sel.dataset.pricelist, cur => ({ ...cur, name: sel.dataset.name, priceList: sel.value }), opts.currentEmail());
-        setStatus(`${sel.dataset.name}: price list ${sel.value}.`);
+        setStatus(`${sel.dataset.name}: price list ${sel.value === 'vanlab' ? 'VanLab kits' : sel.value}.`);
+        renderCustomers();   // the VanLab start date box (and the Billing choice) swap in or out
       }
     } catch (err) {
       setStatus(`Couldn't save — ${err.message}`, true);
@@ -304,7 +320,23 @@ const SettingsScreen = (() => {
     }
   }
 
+  // The VanLab start date is saved only by its Save button (a date box fires change on every typed digit of the year).
+  async function saveVanlabStart(b) {
+    const input = els.customers.querySelector(`input[data-vanlabstart="${CSS.escape(b.dataset.vanlabstartSave)}"]`);
+    const r = SettingsValidate.vanlabStart(input ? input.value : '');
+    if (!r.ok) { setStatus(r.error, true); return; }
+    try {
+      await OwnerStore.mutateCustomerBilling(b.dataset.vanlabstartSave, cur => ({ ...cur, name: b.dataset.name, vanlabStart: r.value }), opts.currentEmail());
+      setStatus(r.value ? `${b.dataset.name}: VanLab bills start on ${r.value}.` : `${b.dataset.name}: VanLab start date cleared — nothing shows until you set one.`);
+    } catch (err) {
+      setStatus(`Couldn't save — ${err.message}`, true);
+    }
+    render();
+  }
+
   async function onCustomerClick(e) {
+    const sv = e.target.closest('button[data-vanlabstart-save]');
+    if (sv) { if (!sv.disabled) await saveVanlabStart(sv); return; }
     const b = e.target.closest('button[data-forget]');
     if (!b || b.disabled) return;
     const t = b.dataset.forget;

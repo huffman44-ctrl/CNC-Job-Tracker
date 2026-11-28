@@ -185,6 +185,7 @@ const InvoiceScreen = (() => {
     const suggested = InvoiceStore.suggestNumber();
     st = {
       mode: 'new', customerKey: d.customerKey, selection: d.selection || {}, throughDate: d.throughDate || null,
+      kind: d.kind === 'vanlab' ? 'vanlab' : null, orderNum: d.kind === 'vanlab' && d.orderNum != null ? String(d.orderNum) : null,
       numberText: String(suggested), suggested, po: '', term: defaultDue, customYmd: '',
       invoiceDate: localYmd(new Date()), check: null, locked: false, number: null, busy: false,
       msg: null, shownTotal: null, view: null,
@@ -217,14 +218,16 @@ const InvoiceScreen = (() => {
   function backToBilling(status) {
     clearTimeout(checkTimer);
     checkToken++;
-    if (typeof BillingScreen !== 'undefined') BillingScreen.show(typeof status === 'string' ? { status } : undefined);
+    if (typeof BillingScreen !== 'undefined') BillingScreen.show(typeof status === 'string' ? { status, keepVanlab: true } : { keepVanlab: true });
   }
 
   /* ── The view (what the invoice is) ── */
   function fromInvoice(inv, number) {
     if (!inv) return { error: `Invoice ${number} wasn't found.` };
+    // A VanLab invoice stores breakdown: [] — its stored lines are what to show.
+    const breakdown = inv.kind === 'vanlab' && !(inv.breakdown || []).length ? (inv.lines || []).map(l => ({ label: l.description, amount: l.amount })) : (inv.breakdown || []);
     return {
-      customerName: inv.customerName || '', breakdown: inv.breakdown || [], total: inv.total, lines: inv.lines || [],
+      customerName: inv.customerName || '', breakdown, total: inv.total, lines: inv.lines || [],
       sheetCount: (inv.sheetKeys || []).length, status: inv.status, stored: inv,
     };
   }
@@ -237,9 +240,32 @@ const InvoiceScreen = (() => {
     };
   }
 
+  // A VanLab order's draft: rebuild the VanLab model exactly as Billing does and find this order's row. The row is
+  // already priced by VanlabPricing (via the model); nothing is added up here.
+  function computeVanlabView() {
+    let m;
+    try { m = BillingScreen.buildVanlabModel(); }
+    catch (e) { return { error: `Couldn't work out what is billable — ${e.message}.` }; }
+    const card = m.cards.find(c => c.customerKey === st.customerKey);
+    const row = card && card.rows.find(r => String(r.orderNum) === String(st.orderNum));
+    if (!card || !row) return { error: 'There is nothing to bill for this order any more.' };
+    if (card.busyInvoice != null) return { error: `Finish invoice ${card.busyInvoice} first (Imported OK or Cancel).` };
+    if (card.billedOutside) return { error: 'This customer is billed outside the app — VanLab orders are not billed here.' };
+    if (row.state !== 'ready') return { error: row.reason || `Order ${row.orderNum} isn't ready to bill.` };
+    let lines;
+    try { lines = InvoiceLines.finalize(row, {}); }
+    catch (e) { return { error: (e && e.message) || String(e) }; }
+    return {
+      kind: 'vanlab', card, row, customerName: VanlabPricing.CUSTOMER_NAME,
+      breakdown: lines.map(l => ({ label: l.description, amount: l.amount })), total: row.total,
+      sheetCount: row.kitSheetKeys.length + row.crateSheetKeys.length, lines,
+    };
+  }
+
   // Rebuild the model from the current caches, exactly as Billing does, and price it.
   function computeView() {
     if (st.locked) return fromInvoice(InvoiceStore.get(st.number), st.number);
+    if (st.kind === 'vanlab') return computeVanlabView();
     let m;
     try { m = BillingScreen.buildModel(st.throughDate); }
     catch (e) { return { error: `Couldn't work out what is billable — ${e.message}.` }; }
@@ -262,6 +288,13 @@ const InvoiceScreen = (() => {
   }
 
   function buildDraft(view, due, number) {
+    if (view.kind === 'vanlab') {
+      const vcsv = InvoiceLines.buildQuickBooksCsv({ number, customerName: VanlabPricing.CUSTOMER_NAME, invoiceDate: st.invoiceDate, dueDate: due.dueDate, lines: view.lines });
+      return VanlabBillingModel.buildDraft({
+        card: view.card, row: view.row, number, invoiceDate: st.invoiceDate, dueDate: due.dueDate, dueTerm: st.term,
+        poNumber: (st.po || '').trim(), lines: view.lines, csv: vcsv,
+      });
+    }
     const csv = InvoiceLines.buildQuickBooksCsv({ number, customerName: view.customerName, invoiceDate: st.invoiceDate, dueDate: due.dueDate, lines: view.lines });
     return BillingModel.buildDraft({
       customer: view.customer, selection: st.selection, priced: view.priced, lines: view.lines, number,
@@ -414,6 +447,7 @@ const InvoiceScreen = (() => {
       if (r.kind === 'changed') { setMsg(CHANGED_TEXT, 'error'); return; }   // finally{} repaints with the new total
       const res = r;
       st.locked = true; st.number = number; st.lockedDue = due.dueDate;
+      if (st.kind === 'vanlab' && typeof VanlabCard !== 'undefined') VanlabCard.clearOrder(st.orderNum);   // its sheets are on an invoice now
       st.msg = res.saveError
         ? { text: `Invoice ${number} is locked, but the file couldn't be saved (${(res.saveError && res.saveError.message) || res.saveError}). Use Download again.`, kind: 'error' }
         : null;

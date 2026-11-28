@@ -77,6 +77,26 @@ const Endpoint = (() => {
     return data.order;
   }
 
+  // VanLab kit billing (Apps Script actions vanlabPrices / vanlabOrder / vanlabSetInvoice, ticket 03).
+  // Server errors throw via post(); the offline reply of vanlabSetInvoice mirrors upsertLogRows' so
+  // logWriteOutcome judges both the same way.
+  async function vanlabPrices(idToken) {
+    if (!enabled()) return null;
+    const data = await post({ action: 'vanlabPrices', idToken });
+    return data.prices;
+  }
+
+  async function vanlabOrder(orderNum, idToken) {
+    if (!enabled()) return null;
+    const data = await post({ action: 'vanlabOrder', orderNum, idToken });
+    return data.notFound ? { notFound: true } : data.order;
+  }
+
+  async function vanlabSetInvoice(orderNum, invoiceNumber, idToken) {
+    if (!enabled()) return { ok: true, written: false, offline: true };
+    return post({ action: 'vanlabSetInvoice', orderNum, invoiceNumber, idToken });
+  }
+
   async function getPackingPdf(fileName, idToken) {
     if (!enabled()) return null;
     const data = await post({ action: 'getPackingPdf', fileName, idToken });
@@ -97,7 +117,7 @@ const Endpoint = (() => {
     return data.pdfBase64;
   }
 
-  return { enabled, archiveSheet, appendLogRows, upsertLogRows, logWriteOutcome, lookupOrder, getPackingPdf, uploadDoc, getDoc, DOC_TIMEOUT_MS };
+  return { enabled, archiveSheet, appendLogRows, upsertLogRows, logWriteOutcome, lookupOrder, vanlabPrices, vanlabOrder, vanlabSetInvoice, getPackingPdf, uploadDoc, getDoc, DOC_TIMEOUT_MS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Endpoint;

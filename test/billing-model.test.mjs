@@ -488,3 +488,20 @@ test('rowDetail: no labor lines at all → "no design hours" unchanged', () => {
   assert.deepEqual(r.laborBilledOn, []);
   assert.match(BillingModel.rowDetail(r, BillingModel.rowPricing(r, ctx).priced), /· no design hours$/);
 });
+
+// ---- VanLab jobs belong to VanlabBillingModel: build() skips them entirely ----
+test('a vanlab-price-list job (with and without jobBilling) appears in no customers / needsDetails / needsAttention', () => {
+  const FVN = 'Fakevan Holdings', FVKEY = 'cust_Fakevan Holdings';
+  const customers = { [FVKEY]: { name: FVN, priceList: 'vanlab' } };
+  const withJb = world({ jobs: { 'Order 1213 Kit': { customer: FVN, ready: true } }, sheets: exA('Order 1213 Kit'), customers });
+  assert.deepEqual(withJb.model.customers, []);
+  assert.deepEqual(withJb.model.needsDetails, []);
+  assert.deepEqual(withJb.model.needsAttention, []);
+  const noJb = world({ jobs: { 'Order 1214 Kit': { customer: FVN, details: false } }, sheets: exA('Order 1214 Kit'), customers, projectCustomer: { 'proj_Order 1214 Kit': FVN } });
+  assert.deepEqual(noJb.model.customers, []);
+  assert.deepEqual(noJb.model.needsDetails, []);
+  assert.deepEqual(noJb.model.needsAttention, []);
+  // control: the same job for a non-vanlab customer is still seen
+  const std = world({ jobs: { 'Order 1214 Kit': { customer: FVN, details: false } }, sheets: exA('Order 1214 Kit'), customers: { [FVKEY]: { name: FVN } }, projectCustomer: { 'proj_Order 1214 Kit': FVN } });
+  assert.equal(std.model.needsDetails.length, 1);
+});

@@ -2051,6 +2051,21 @@ body {
 .billing-recent-jobs-card { margin-top: 16px; }
 .billing-recent-job { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--gray-200); font-size: 0.9rem; }
 .billing-recent-job-text { color: var(--gray-500); font-size: 0.85rem; }
+/* VanLab card (js/vanlab-card.js): the open order's lines, delivery, crate ticks and add-a-line form */
+.vl-detail-wrap { flex: 1 1 100%; }
+.vl-detail { background: var(--gray-100); border-radius: var(--radius); padding: 10px 12px; font-size: 0.88rem; }
+.vl-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.vl-table td { padding: 3px 6px 3px 0; overflow-wrap: anywhere; }
+.vl-num { text-align: right; white-space: nowrap; }
+.vl-total td { font-weight: 800; border-top: 1px solid var(--gray-300); }
+.vl-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gray-500); margin: 10px 0 4px; }
+.vl-sheets { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.vl-sheet-tag { color: var(--gray-500); font-size: 0.78rem; }
+.vl-extras { list-style: none; margin: 0 0 6px; padding: 0; }
+.vl-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.vl-field { display: flex; flex-direction: column; font-size: 0.78rem; color: var(--gray-500); }
+.vl-field .form-input { width: auto; }
+.vl-note, .vl-message { margin: 6px 0; max-width: none; }
 
 /* ── Invoice screen (js/invoice-screen.js) ── */
 .invoice-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.2fr); gap: 16px; align-items: start; }

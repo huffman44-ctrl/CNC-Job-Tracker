@@ -52,6 +52,13 @@ const BillingModel = (() => {
   // Weekly billing: a customer is billed 'weekly' (through the week-ending date) unless set to 'toDate'.
   const cadenceOf = cb => (cb && cb.cadence === 'toDate' ? 'toDate' : 'weekly');
 
+  // The ONE customer-key rule for a job (shared with VanlabBillingModel so the two models can't drift):
+  // jobBilling's key, else the key of jobBilling's customer name, else the key of the project's customer.
+  function jobCustomerKey(jb, jobKey, acc) {
+    const name = (jb && jb.customerName) || acc.projectCustomerOf(jobKey) || null;
+    return (jb && (jb.customerKey || (jb.customerName && acc.customerKeyOf(jb.customerName)))) || (name && acc.customerKeyOf(name)) || null;
+  }
+
   function build(input) {
     const { completionOf, sheetBillingOf, jobBillingOf, customerBillingOf, projectCustomerOf, customerKeyOf, jobKeyOf, compare } = input;
     const throughDate = input.throughDate || null;
@@ -91,6 +98,9 @@ const BillingModel = (() => {
     groups.forEach(g => {
       const jk = g.jobKey;
       const jb = jobBillingOf(jk) || null;
+      // A VanLab job (price list 'vanlab') is the VanLab model's: skip it before any details or price-list check.
+      const vlKey = jobCustomerKey(jb, jk, { projectCustomerOf, customerKeyOf });
+      if (vlKey && (customerBillingOf(vlKey) || {}).priceList === 'vanlab') return;
       const custName = (jb && jb.customerName) || null;
       const ck = (jb && (jb.customerKey || (jb.customerName && customerKeyOf(jb.customerName)))) || null;
       const jobThrough = throughFor(ck);   // worked out first: the sheets are bucketed against it
@@ -493,7 +503,7 @@ const BillingModel = (() => {
     return out;
   }
 
-  return { defaultThroughDate, lastFinishedWeekEnd, weekEndingOf, weekEndingFor, weekSections, cadenceOf, build, pricingInput, rowPricing, rowAmount, laborAmount, summaryText, rowDetail, laborText, recentJobs, buildDraft };
+  return { jobCustomerKey, defaultThroughDate, lastFinishedWeekEnd, weekEndingOf, weekEndingFor, weekSections, cadenceOf, build, pricingInput, rowPricing, rowAmount, laborAmount, summaryText, rowDetail, laborText, recentJobs, buildDraft };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BillingModel;

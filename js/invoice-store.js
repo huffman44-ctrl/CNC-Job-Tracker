@@ -56,6 +56,21 @@ const InvoiceStore = (() => {
     return hit ? { ...jobDoc, laborLines } : null;
   }
 
+  const NOT_VANLAB = "This customer isn't set to VanLab kits (Settings › Customers).";
+
+  // The extra draft checks for a VanLab kit invoice (refuses rather than guesses).
+  function checkVanlabDraft(draft) {
+    const v = draft.vanlab;
+    if (!v || typeof v !== 'object' || !String(v.orderNum == null ? '' : v.orderNum).trim()) throw refuse('bad-draft', 'The VanLab invoice draft has no order number.');
+    if ((draft.laborLineRefs || []).length) throw refuse('bad-draft', 'A VanLab invoice cannot carry labor lines.');
+    const kit = v.kitSheetKeys, crate = v.crateSheetKeys == null ? [] : v.crateSheetKeys;
+    if (!Array.isArray(kit) || !kit.length || !Array.isArray(crate)) throw refuse('bad-draft', 'A VanLab invoice needs at least one kit sheet.');
+    const want = [...kit, ...crate], keys = draft.sheetKeys || [];
+    if (new Set(want).size !== want.length || new Set(keys).size !== keys.length || keys.length !== want.length || !keys.every(k => want.includes(k))) {
+      throw refuse('bad-draft', 'The VanLab invoice sheets are not exactly the kit sheets plus the crate sheets.');
+    }
+  }
+
   /* ── lock ── */
   function planLock(docs, { draft, by, now }) {
     const number = Number(draft.number);
@@ -71,6 +86,13 @@ const InvoiceStore = (() => {
       throw refuse('number-used', `${number} is already on ${prev.customerName || 'another customer'} (${dateText(prev)}). Use another number.`);
     }
     const customer = docs.customer || null;
+    const isVanlab = draft.kind === 'vanlab';
+    if (isVanlab) {
+      checkVanlabDraft(draft);
+      if (!customer || customer.priceList !== 'vanlab') throw refuse('bad-draft', NOT_VANLAB);
+    } else if (customer && customer.priceList === 'vanlab') {
+      throw refuse('bad-draft', `${draft.customerName || 'This customer'} is set to VanLab kits — bill it from the VanLab card.`);
+    }
     if (customer && customer.billedOutsideApp) {
       throw refuse('outside', `${draft.customerName || 'This customer'} is billed outside this app (Settings › Customers).`);
     }
@@ -99,7 +121,7 @@ const InvoiceStore = (() => {
     const refsByJob = {};
     for (const r of draft.laborLineRefs || []) (refsByJob[r.jobKey] = refsByJob[r.jobKey] || []).push(r.lineId);
     const jobKeys = new Set([...Object.keys(fp.jobs || {}), ...Object.keys(refsByJob), ...draft.sheetKeys.map(k => draft.perSheet[k].jobKey).filter(Boolean)]);
-    for (const jk of jobKeys) {
+    for (const jk of (isVanlab ? [] : jobKeys)) {   // a VanLab invoice has no jobBilling (no turnaround, material or labor)
       const jf = (fp.jobs || {})[jk] || {};
       const jd = (docs.jobBilling || {})[jk];
       if (!jd) throw changed();
@@ -119,6 +141,8 @@ const InvoiceStore = (() => {
     const { fingerprint, ...rest } = draft;
     const invoice = {
       ...(prev || {}), ...rest, number,
+      // A reused cancelled number must never inherit the old invoice's kind/vanlab (the draft may have neither key).
+      kind: isVanlab ? 'vanlab' : null, vanlab: isVanlab ? rest.vanlab : null,
       status: 'in-progress',
       createdAt: prev ? prev.createdAt : now, createdBy: prev ? prev.createdBy : by,
       downloadedAt: now, downloadedBy: by,
@@ -331,6 +355,8 @@ const InvoiceStore = (() => {
     return out;
   }
   function jobKeysOf(inv, fpJobs) {
+    // VanLab invoices never read or write jobBilling (defence: unless one somehow carries labor lines)
+    if (inv.kind === 'vanlab' && !(inv.laborLineRefs || []).length) return [];
     const s = new Set(Object.keys(fpJobs || {}));
     for (const r of inv.laborLineRefs || []) s.add(r.jobKey);
     for (const k of inv.sheetKeys || []) { const jk = ((inv.perSheet || {})[k] || {}).jobKey; if (jk) s.add(jk); }
@@ -415,18 +441,43 @@ const InvoiceStore = (() => {
     else cur = get(number);
     if (!cur) throw refuse('state', `Invoice ${number} was not found.`);
     if (cur.status !== 'imported') throw refuse('state', `Invoice ${number} is ${cur.status}, not imported.`);
-    let patch;
-    if (!(cur.sheetKeys || []).length) patch = { logWritten: true, logError: null, logWrittenAt: nowMs() };
-    else {
+    const isVanlab = cur.kind === 'vanlab';
+    const failText = (e, dflt) => String((e && e.message) || e || dflt);
+    // Master Job Log: { ok } or { ok:false, error }. A labor-only studio invoice has nothing to write.
+    let master = { ok: true, error: null }, token, tokenFail = null;
+    if ((cur.sheetKeys || []).length || isVanlab) {
+      try { token = await deps.getIdToken(); } catch (e) { tokenFail = { message: (e && e.message) || (typeof e === 'string' ? e : '') }; }
+    }
+    if ((cur.sheetKeys || []).length && tokenFail) master = { ok: false, error: tokenFail.message || 'Master Job Log update failed' };
+    else if ((cur.sheetKeys || []).length) {
       try {
-        const token = await deps.getIdToken();
         const res = await deps.upsertLogRows(logRowsFor(cur), token);
         const outcome = EP().logWriteOutcome(res, hasDatabase());
-        if (outcome.written) patch = { logWritten: true, logError: null, logWrittenAt: nowMs() };
-        else patch = { logWritten: false, logError: String(outcome.reason || 'The Master Job Log did not accept the rows') };
+        master = outcome.written ? { ok: true, error: null } : { ok: false, error: String(outcome.reason || 'The Master Job Log did not accept the rows') };
       } catch (e) {
-        patch = { logWritten: false, logError: String((e && e.message) || e || 'Master Job Log update failed') };
+        master = { ok: false, error: failText(e, 'Master Job Log update failed') };
       }
+    }
+    let patch;
+    if (!isVanlab) {
+      patch = master.ok ? { logWritten: true, logError: null, logWrittenAt: nowMs() } : { logWritten: false, logError: master.error };
+    } else {
+      // The Order Log gets the invoice number too. Runs even when the Master write failed (both are idempotent).
+      let orderLog;
+      try {
+        if (!deps.vanlabSetInvoice) throw new Error("The Order Log write isn't set up on this computer");
+        if (!(cur.vanlab && cur.vanlab.orderNum)) throw new Error('this invoice has no VanLab order number');
+        if (tokenFail) throw new Error(tokenFail.message || 'Sign-in token unavailable');
+        const res = await deps.vanlabSetInvoice(cur.vanlab.orderNum, number, token);
+        const outcome = EP().logWriteOutcome(res, hasDatabase());
+        orderLog = outcome.written ? { ok: true, error: null } : { ok: false, error: String(outcome.reason || 'The Order Log did not accept the write') };
+      } catch (e) {
+        orderLog = { ok: false, error: failText(e, 'Order Log update failed') };
+      }
+      const parts = [];
+      if (!master.ok) parts.push('Master Job Log: ' + master.error);
+      if (!orderLog.ok) parts.push('Order Log: ' + orderLog.error);
+      patch = parts.length ? { logWritten: false, logError: parts.join(' · ') } : { logWritten: true, logError: null, logWrittenAt: nowMs() };
     }
     const apply = base => ({ ...base, ...patch, updatedAt: nowMs(), updatedBy: by });
     if (db) {

@@ -3027,7 +3027,7 @@ JobCard.setSheetsProvider(() => getDisplaySheets());
 BillingScreen.init({
   hideOthers: hideAllScreens, onBack: showProjectsScreen, activeSheets: () => sheets,
   loadFinishedSheets: () => Storage.loadFinishedSheets({ strict: true }),
-  compareSheets, openJob: openJobFromBilling, currentEmail: currentUserEmail,
+  compareSheets, openJob: openJobFromBilling, currentEmail: currentUserEmail, getIdToken: () => Auth.getIdToken(),
   openInvoice: d => { if (typeof InvoiceScreen !== 'undefined') InvoiceScreen.show(d); },
   invoiceOpen: invoiceScreenOpen,
   onFinishedLoaded: () => { if (invoiceScreenOpen()) InvoiceScreen.render(); },
@@ -3138,7 +3138,7 @@ async function loadOwnerStateThen(db, email) {
       OwnerStore.init(db);
       await OwnerStore.loadAll();
       OwnerStore.onChange(rerenderCurrent);
-      InvoiceStore.init(db, { getIdToken: () => Auth.getIdToken(), upsertLogRows: Endpoint.upsertLogRows, hasDatabase });
+      InvoiceStore.init(db, { getIdToken: () => Auth.getIdToken(), upsertLogRows: Endpoint.upsertLogRows, vanlabSetInvoice: Endpoint.vanlabSetInvoice, hasDatabase });
       await InvoiceStore.loadAll();
       InvoiceStore.onChange(rerenderCurrent);
     }

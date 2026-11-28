@@ -145,3 +145,14 @@ test('materials: price may be typed with a dollar sign and thousands commas', ()
 test('materials: an empty list is valid', () => {
   assert.deepEqual(V.validateMaterials([]).items, []);
 });
+
+/* ── VanLab start date ── */
+test('vanlabStart: blank clears; real dates 2026+ pass; year 0002, pre-2026, impossible and junk refuse', () => {
+  assert.deepEqual(V.vanlabStart(''), { ok: true, value: null });
+  assert.deepEqual(V.vanlabStart('  '), { ok: true, value: null });
+  assert.deepEqual(V.vanlabStart(null), { ok: true, value: null });
+  assert.deepEqual(V.vanlabStart('2026-11-28'), { ok: true, value: '2026-11-28' });
+  assert.deepEqual(V.vanlabStart('2026-01-01'), { ok: true, value: '2026-01-01' });
+  ['0002-11-01', '2025-12-31', '2026-02-30', '2026-13-01', 'junk', '11/01/2026', '2026-1-5'].forEach(v => assert.equal(V.vanlabStart(v).ok, false, v));
+  assert.match(V.vanlabStart('0002-11-01').error, /real date in 2026 or later/);
+});

@@ -14,8 +14,9 @@ const BillingScreen = (() => {
   const K = typeof Keys !== 'undefined' ? Keys : require('./keys.js');
   let opts = {
     hideOthers() {}, onBack() {}, activeSheets: () => [], loadFinishedSheets: async () => [],
-    compareSheets: () => 0, openJob() {}, currentEmail: () => '', openInvoice() {},
+    compareSheets: () => 0, openJob() {}, currentEmail: () => '', openInvoice() {}, getIdToken: async () => '',
   };
+  const VC = () => (typeof VanlabCard !== 'undefined' ? VanlabCard : null);   // the VanLab card's per-visit state + HTML (js/vanlab-card.js)
   const NOT_LOADED = "Owner data didn't load — reload the page.";
 
   let els = null;
@@ -71,6 +72,7 @@ const BillingScreen = (() => {
       customers: byId('billing-customers'), recentJobs: byId('billing-recent-jobs'), recent: byId('billing-recent'),
     };
     byId('billing-back-btn').addEventListener('click', () => opts.onBack());
+    if (VC()) VC().init({ getIdToken: opts.getIdToken, endpoint: typeof Endpoint !== 'undefined' ? Endpoint : null, onChange: () => render() });
     els.date.addEventListener('change', () => { handDate = els.date.value || 'all'; render(); });
     els.everything.addEventListener('click', () => { handDate = 'all'; els.date.value = ''; render(); });
     els.pick.addEventListener('click', () => {
@@ -80,8 +82,17 @@ const BillingScreen = (() => {
       render();
     });
     els.weekly.addEventListener('click', () => { handDate = null; selection = {}; weekSelection = {}; render(); });
-    els.refresh.addEventListener('click', () => loadFinished());
+    els.refresh.addEventListener('click', () => { if (VC()) VC().reset(); loadFinished(); });
     els.screen.addEventListener('click', onClick);
+    // The VanLab card's crate-sheet ticks and typed add-a-line boxes (buttons go through onClick).
+    els.customers.addEventListener('change', e => {
+      const i = e.target.closest('input[data-act="vl-crate"]');
+      if (i && VC()) VC().setCrate(i.dataset.order, i.dataset.file, i.checked);
+    });
+    els.customers.addEventListener('input', e => {
+      const i = e.target.closest('[data-vlform] [data-field]');
+      if (i && VC()) VC().setFormField(i.dataset.field, i.value);
+    });
     els.recent.addEventListener('input', e => { if (poEdit && e.target.matches('input[data-po]')) poEdit.text = e.target.value; });
     els.recent.addEventListener('keydown', e => {
       if (!poEdit || !e.target.matches('input[data-po]')) return;
@@ -140,6 +151,7 @@ const BillingScreen = (() => {
     els.screen.hidden = false;
     if (o && o.resume && loadState === 'ok') { boardKeys = activeKeys(); render(); loadFinished(true); return; }
     selection = {}; weekSelection = {};
+    if (VC() && !(o && o.keepVanlab)) VC().reset();   // a fresh visit reads prices and order lookups again; coming back from the Invoice screen keeps them
     setStatus('');
     handDate = null;   // every fresh visit starts in rhythm mode
     els.date.value = '';
@@ -185,6 +197,25 @@ const BillingScreen = (() => {
     });
   }
 
+  // The VanLab card's model: same accessors as model(), plus the cost-sheet prices, the Order Log lookups and the
+  // owner's unsaved choices from VanlabCard. VanLab jobs never reach model() (BillingModel skips them).
+  function buildVanlabModel() {
+    const inv = OwnerStore.invoicing();
+    const sheets = (opts.activeSheets() || []).concat(finished || []);
+    const vc = VC();
+    return VanlabBillingModel.build({
+      sheets,
+      completionOf: k => Storage.get(k),
+      sheetBillingOf: k => OwnerStore.getSheetBilling(k),
+      jobBillingOf: k => OwnerStore.getJobBilling(k),
+      customerBillingOf: k => OwnerStore.getCustomerBilling(k),
+      projectCustomerOf: jk => Storage.getProjectCustomer(jk),
+      customerKeyOf: K.customer, jobKeyOf: K.job, compare: opts.compareSheets, billingStart: inv.billingStartDate || null,
+      inProgressInvoices: InvoiceStore.inProgress(),
+      prices: vc.prices, orders: vc.orders, choicesOf: vc.choicesOf,
+    });
+  }
+
   // The choices for one list of rows: a customer's whole card (we == null) or one week section of a Weekly card.
   const selOf = (ck, we) => (we ? (weekSelection[ck] || {})[we] : selection[ck]) || {};
   const isOnIn = (sel, row) => {
@@ -227,12 +258,22 @@ const BillingScreen = (() => {
       els.customers.innerHTML = `<p class="billing-note billing-note--error">${esc(`Couldn't work out what is billable — ${e.message}.`)}</p>`;
       return;
     }
-    els.needs.innerHTML = needsHtml(m);
+    // The VanLab card (one row per kit order) sits among the studio cards; a failure there never takes the studio cards down.
+    let vm = { cards: [], needsAttention: [] }, vanlabError = '';
+    if (VC() && typeof VanlabBillingModel !== 'undefined') {
+      try { vm = buildVanlabModel(); } catch (e) { vanlabError = `Couldn't work out the VanLab orders — ${(e && e.message) || e}.`; }
+    }
+    els.needs.innerHTML = needsHtml(vm.needsAttention.length ? { ...m, needsAttention: m.needsAttention.concat(vm.needsAttention) } : m);
     els.customers.innerHTML = dataOk ? '' : `<p class="billing-note billing-note--error">${esc(NOT_LOADED)}</p>`;
     const ctxLabor = OwnerStore.laborTypes();
-    els.customers.innerHTML += m.customers.length
-      ? m.customers.map(c => customerHtml(c, ctxLabor, dataOk)).join('')
-      : '<p class="billing-note">Nothing to bill right now.</p>';
+    const cards = m.customers.map(c => ({ name: c.customerName, html: customerHtml(c, ctxLabor, dataOk) }));
+    vm.cards.forEach(c => {   // each VanLab card goes in by name, the studio cards keep their own order
+      const at = cards.findIndex(x => !x.vanlab && String(x.name || '').localeCompare(c.customerName) > 0);
+      cards.splice(at < 0 ? cards.length : at, 0, { name: c.customerName, vanlab: true, html: VC().cardHtml(c, VC().ui(dataOk && !busy)) });
+    });
+    els.customers.innerHTML += (vanlabError ? `<p class="billing-note billing-note--error">${esc(vanlabError)}</p>` : '')
+      + (cards.length ? cards.map(x => x.html).join('') : '<p class="billing-note">Nothing to bill right now.</p>');
+    if (vm.cards.length) VC().ensureLookups(vm.cards.flatMap(c => c.rows).filter(r => r.state === 'checking').map(r => r.orderNum));
     els.recentJobs.innerHTML = recentJobsHtml(BillingModel.recentJobs({
       finishedSheets: finished || [], activeSheets: opts.activeSheets() || [], nowMs: Date.now(),
       sheetBillingOf: k => OwnerStore.getSheetBilling(k), jobBillingOf: k => OwnerStore.getJobBilling(k),
@@ -474,6 +515,7 @@ const BillingScreen = (() => {
     const b = e.target.closest('button[data-act]');
     if (!b || b.disabled) return;
     const act = b.dataset.act;
+    if (act.startsWith('vl-')) return onVanlabClick(b);
     if (act === 'toggle') return toggle(b.dataset.ck, b.dataset.jk, b.dataset.we);
     if (act === 'bill') return bill(b.dataset.ck, b.dataset.we);
     if (act === 'open-job') return opts.openJob(b.dataset.job, finished || []);
@@ -484,6 +526,32 @@ const BillingScreen = (() => {
     if (act === 'cancel-po') { poEdit = null; render(); return; }
     if (act === 'save-po') return savePo(Number(b.dataset.number));
     if (act === 'retry-log') return retryLog(Number(b.dataset.number));
+  }
+
+  // The VanLab card's buttons. `vl-add` reads the open form's boxes from the DOM right now.
+  function onVanlabClick(b) {
+    const vc = VC();
+    if (!vc) return;
+    const act = b.dataset.act, n = b.dataset.order;
+    if (act === 'vl-open') return vc.toggleOpen(n);
+    if (act === 'vl-check') { vc.checkAgain(n); return; }
+    if (act === 'vl-delivery') return vc.setDelivery(n, b.dataset.delivery);
+    if (act === 'vl-remove') return vc.removeExtra(n, Number(b.dataset.index));
+    if (act === 'vl-form') return vc.openForm(n, b.dataset.kind);
+    if (act === 'vl-form-cancel') return vc.closeForm();
+    if (act === 'vl-add') {
+      const fields = {};
+      const box = b.closest('[data-vlform]');
+      if (box) box.querySelectorAll('[data-field]').forEach(i => { fields[i.dataset.field] = i.value; });
+      vc.submitForm(n, b.dataset.kind, fields);
+      return;
+    }
+    if (act === 'vl-bill') {
+      if (!ownerDataOk()) { setStatus(NOT_LOADED, true); return; }
+      if (busy) return;
+      setStatus('');
+      opts.openInvoice({ kind: 'vanlab', customerKey: b.dataset.ck, orderNum: n });
+    }
   }
 
   function toggle(ck, jk, we) {
@@ -590,7 +658,7 @@ const BillingScreen = (() => {
     if (invoiceOpen && opts.onFinishedLoaded) opts.onFinishedLoaded();
   }
 
-  return { init, show, render, fmtMoney, boardChanged, buildModel: model };
+  return { init, show, render, fmtMoney, boardChanged, buildModel: model, buildVanlabModel };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BillingScreen;

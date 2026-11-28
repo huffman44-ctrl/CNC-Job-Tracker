@@ -125,7 +125,8 @@ async function main() {
   const ownerDb = await clientFor('owner', 'travis-uid-000000000000010', TRAVIS);
   const collinDb = await clientFor('collin', 'collin-uid-000000000000010', COLLIN);
   const rawGet = async (db, col, id) => { const s = await db.collection(col).doc(String(id)).get(); return s.exists ? s.data() : null; };
-  const deps = { getIdToken: async () => 'x', upsertLogRows: async () => ({ ok: true }), hasDatabase: () => true, getCompletion: () => null };
+  const orderLogCalls = [];
+  const deps = { getIdToken: async () => 'x', upsertLogRows: async () => ({ ok: true }), vanlabSetInvoice: async (o, n) => { orderLogCalls.push([o, n]); return { ok: true, written: true }; }, hasDatabase: () => true, getCompletion: () => null };
   const useDb = db => { OwnerStore._resetForTests(); InvoiceStore._resetForTests(); OwnerStore.init(db); InvoiceStore.init(db, deps); };
   const note = (label, e) => { if (e) console.error('  ' + label + ' error: ' + (e.code || '') + ' ' + e.message); };
 
@@ -191,12 +192,49 @@ async function main() {
   const inv3r = await rawGet(ownerDb, 'invoices', 3803);
   assert(r6 === null && inv3r.status === 'in-progress' && inv3r.createdAt === inv3.createdAt && inv3r.createdBy === inv3.createdBy, 'owner: re-lock of cancelled 3803 with the same number ALLOWED, createdAt unchanged');
 
+  // ── 6b. VanLab kit invoices: a priceList 'vanlab' customer, sheets with completions, NO jobBilling doc ──
+  useDb(ownerDb);
+  const vcuts = { v1: cut1, v2: cut2, v3: cut3, v4: cut4 };
+  await seedDoc('customerBilling', 'cust_vl', { ...customerDoc('VanLab Sample'), priceList: 'vanlab' });
+  for (const k of ['v1', 'v2', 'v3', 'v4']) {
+    await seedDoc('sheetBilling', k, sheetDoc());
+    await seedDoc('completions', k, { status: 'complete', completedAt: vcuts[k] });
+  }
+  const vdraft = (number, orderNum, kit, crate) => {
+    const sheetKeys = [...kit, ...crate], perSheet = {}, fsheets = {};
+    sheetKeys.forEach(k => { perSheet[k] = { jobKey: 'proj_vl', cutAt: vcuts[k], cutDate: vcuts[k].slice(0, 10), operator: 'Collin', priced: { priceList: 'vanlab', role: kit.includes(k) ? 'kit' : 'crate', rate: kit.includes(k) ? 150 : null }, row: rowFor(k, vcuts[k]) }; fsheets[k] = { completedAt: vcuts[k], cutDateOverride: null }; });
+    return {
+      number, customerKey: 'cust_vl', customerName: 'VanLab Sample', throughDate: null, invoiceDate: '2026-11-05', dueDate: null, dueTerm: 'receipt', poNumber: '',
+      sheetKeys, laborLineRefs: [], lines: [], breakdown: [], total: 5200, priceListName: 'vanlab', settingsSnapshot: null, perSheet,
+      fingerprint: { sheets: fsheets, jobs: {} }, csv: 'a,b', kind: 'vanlab',
+      vanlab: { orderNum, vanKey: '39', vanName: 'Sample Van', delivery: 'ship', hex: false, kitSheetKeys: kit, crateSheetKeys: crate, extras: [], prices: { rates: {} } },
+    };
+  };
+  const vl1 = await threw(InvoiceStore.lockAndCreate(vdraft(4001, '9901', ['v1'], ['v2']), BY));
+  note('vanlab lock 4001', vl1);
+  const vinv1 = await rawGet(ownerDb, 'invoices', 4001);
+  assert(vl1 === null && vinv1 && vinv1.status === 'in-progress' && vinv1.kind === 'vanlab' && vinv1.vanlab.orderNum === '9901', 'owner: VanLab lock 4001 (no jobBilling doc) — rules accept the extra kind/vanlab fields');
+  assert((await rawGet(ownerDb, 'customerBilling', 'cust_vl')).openInvoice === 4001 && (await rawGet(ownerDb, 'sheetBilling', 'v1')).status === 'in-progress', 'owner: VanLab lock wrote sheetBilling and customer.openInvoice');
+  assert((await rawGet(ownerDb, 'jobBilling', 'proj_vl')) === null, 'owner: VanLab lock wrote no jobBilling doc');
+  const vimp = await threw(InvoiceStore.markImported(4001, BY));
+  note('vanlab import 4001', vimp);
+  const vinv1i = await rawGet(ownerDb, 'invoices', 4001);
+  assert(vimp === null && vinv1i.status === 'imported' && vinv1i.logWritten === true && orderLogCalls.length === 1 && orderLogCalls[0][0] === '9901' && orderLogCalls[0][1] === 4001, 'owner: VanLab Imported OK ALLOWED; the log-flag write-back (after the Order Log write) accepted by rules');
+  assert((await rawGet(ownerDb, 'sheetBilling', 'v1')).status === 'billed' && (await rawGet(ownerDb, 'customerBilling', 'cust_vl')).openInvoice === null, 'owner: VanLab import -> sheets billed, openInvoice cleared');
+  const vl2 = await threw(InvoiceStore.lockAndCreate(vdraft(4002, '9902', ['v3'], []), BY));
+  note('vanlab lock 4002', vl2);
+  assert(vl2 === null && (await rawGet(ownerDb, 'invoices', 4002)).status === 'in-progress', 'owner: second VanLab draft 4002 locks ALLOWED');
+  const vc = await threw(InvoiceStore.cancel(4002, BY));
+  note('vanlab cancel 4002', vc);
+  assert(vc === null && (await rawGet(ownerDb, 'invoices', 4002)).status === 'cancelled' && (await rawGet(ownerDb, 'sheetBilling', 'v3')).status === 'unbilled' && orderLogCalls.length === 1, 'owner: VanLab cancel 4002 ALLOWED, sheet unbilled, no Order Log call');
+
   // ── 7. Collin: denied everywhere ──
   useDb(collinDb);
   await deniedByRules(OwnerStore.mutateSheetBilling('s3', cur => ({ ...cur, cutDateOverride: '2026-10-01' }), 'collin'), 'Collin: OwnerStore.mutateSheetBilling DENIED by rules (permission-denied)');
   // fresh number 3900 and s4 (still unbilled, never locked above): only the rules can refuse this lock
   await deniedByRules(InvoiceStore.lockAndCreate(draft(3900, ['s4']), 'collin'), 'Collin: InvoiceStore.lockAndCreate DENIED by rules (permission-denied)');
   await deniedByRules(collinDb.collection('invoices').doc('3801').get(), 'Collin: raw get of invoices/ DENIED by rules (permission-denied)');
+  await deniedByRules(InvoiceStore.lockAndCreate(vdraft(4003, '9903', ['v4'], []), 'collin'), 'Collin: VanLab InvoiceStore.lockAndCreate DENIED by rules (permission-denied)');
 
   console.log(process.exitCode ? 'SUITE: FAIL' : 'SUITE: PASS');
   process.exit(process.exitCode || 0);
