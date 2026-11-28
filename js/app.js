@@ -1937,7 +1937,7 @@ let vanlabPrinted = {};          // the open job's records: VanlabBar.printedFro
 let kitHand = {};                // the open job's hand ticks: KitProgress.progressFrom(its jobs/ doc)
 let kitStored = null;            // the stored kitProgress map as last seen (cutKit copy check); null until the first snapshot
 let kitOrderNum = null;          // order number the print bar detected for the open job
-let kitCopySent = '';            // last cutKit copy write/clear sent, so one change is never sent twice while its snapshot is in flight
+let kitCopyFor = '';             // this browser's derived Cut-the-kit state it last acted on ('' = act on the next paint)
 let vanlabStickerCount = 0;      // for the stickers button title
 let vanlabAuto = false;          // the bar showed by itself (a VanLab job) — only that bar collapses
 let vanlabExpanded = false;      // Show pressed on the folded bar; kept until the job is closed
@@ -2041,7 +2041,7 @@ function vanlabUnwatchJob() {
   vanlabPrinted = {};
   kitHand = {};
   kitStored = null;
-  kitCopySent = '';
+  kitCopyFor = '';
 }
 
 // A print counts once the PDF opened. jobName is the job the print started on, so a job switch
@@ -2107,22 +2107,24 @@ function kitShowError(text) {
 }
 
 // The stored cutKit copy follows the derived state (only the CRM reads it). Acts only after the job doc has
-// been seen, only with sheets on the board, and only on a real difference; kitCopySent stops a repaint
-// from sending the same change again before its snapshot arrives. No readable completion time = no copy.
+// been seen, only with sheets on the board (never from the finished-jobs view), and only when THIS browser's
+// derived state changes (or once after the job opens). A remote change to the stored copy alone never
+// triggers a write, so two devices that see different sheets can't overwrite each other in a loop.
+// No readable completion time = no copy.
 function kitSyncCutKitCopy(cut, sheetCount) {
-  if (kitStored === null || !sheetCount || !currentProject || !kitOrderNum) return;
+  if (kitStored === null || !sheetCount || !currentProject || !kitOrderNum || viewingFinished) return;
+  const derived = JSON.stringify([currentProject, !!cut.done, cut.at, cut.by]);
+  if (derived === kitCopyFor) return;
+  kitCopyFor = derived;
   const act = KitProgress.cutKitCopyAction(cut, kitStored.cutKit);
-  if (!act) { kitCopySent = ''; return; }
-  const sig = JSON.stringify([currentProject, act]);
-  if (sig === kitCopySent) return;
-  kitCopySent = sig;
+  if (!act) return;
   const jobName = currentProject, jobKey = Keys.job(jobName);
   const p = act.action === 'write'
     ? Storage.setKitStep(jobKey, jobName, kitOrderNum, 'cutKit', act.record)
     : Storage.clearKitStep(jobKey, 'cutKit');
   p.catch(err => {
     console.warn('Kit progress copy failed:', err);
-    kitCopySent = '';   // allow a retry on the next change
+    kitCopyFor = '';    // allow a retry on the next paint
   });
 }
 
@@ -2138,7 +2140,7 @@ kitCardList.addEventListener('click', e => {
   if (undo) {
     Storage.clearKitStep(jobKey, undo.dataset.step).catch(err => {
       console.warn('Kit progress undo failed:', err);
-      if (jobName === currentProject) kitShowError(`Couldn't undo — ${err.message}`);
+      if (jobName === currentProject) kitShowError(`Couldn't undo — ${(err && err.message) || 'try again'}`);
     });
     return;
   }
@@ -2147,7 +2149,7 @@ kitCardList.addEventListener('click', e => {
   const rec = VanlabBar.record(pqDisplayName(pqCurrentEmail()), Date.now());
   Storage.setKitStep(jobKey, jobName, orderNum, step, rec).catch(err => {
     console.warn('Kit progress tick failed:', err);
-    if (jobName === currentProject) kitShowError(`Couldn't save that tick — ${err.message}`);
+    if (jobName === currentProject) kitShowError(`Couldn't save that tick — ${(err && err.message) || 'try again'}`);
   });
 });
 

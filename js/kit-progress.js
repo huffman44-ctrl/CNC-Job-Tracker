@@ -2,7 +2,7 @@
  * KitProgress — pure logic for the Kit progress card on VanLab job screens (spec .scratch/kit-progress).
  *   STEPS                                  [{ key, title }] — the five steps in display order
  *   cutKitState(sheets, completions)       { done, cut, total, at, by } — sheets = [{ fileKey }], completions = { fileKey: record }
- *                                          done = >=1 sheet and every sheet status 'complete'; at = latest completedAt as epoch ms
+ *                                          done = >=1 sheet and every sheet cut (any record not in-progress); at = latest completedAt as epoch ms
  *                                          (null if unreadable), by = that sheet's operator ('Someone' if blank)
  *   progressFrom(jobDoc)                   the four hand-ticked { at, by } records from jobDoc.kitProgress; malformed ones dropped
  *   cutKitCopyAction(derived, stored)      the CRM copy of "Cut the kit": { action:'write', record:{at,by,auto:true} } | { action:'clear' } | null
