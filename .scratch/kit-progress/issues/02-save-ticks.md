@@ -1,6 +1,6 @@
 # 02 — Save ticks on the job doc, live across devices
 
-Status: ready-for-agent
+Status: done (2026-11-28, branch claude/kit-progress 7ad3d3d + review fix; not merged, not pushed)
 
 Blocked by: 01
 
@@ -22,3 +22,7 @@ Spec: `.scratch/kit-progress/spec.md` ("Data", "Cut the kit (derived)", "Live")
 - Storage tests with the fake Firestore (`test/helpers/fake-firestore.cjs`): merge shape keeps the other steps, Undo shape, refused key, cutKit write/delete, listener + unsubscribe, no-db mode.
 - Browser check (PASTE): tick reaches the card through the no-db listener path (two real devices can't be tested offline; the emulator can if wanted); Undo; cutKit copy appears when the last sheet goes Complete and goes away when it is moved back.
 - `?v=` bumped. Opus review of the diff (fresh subagent).
+
+## Comments
+
+2026-11-28 — Built by a Sonnet subagent (7ad3d3d), reviewed by a fresh Opus subagent. One should-fix: two devices that disagree could rewrite the cutKit copy in a loop; fixed (copy acts only on this browser's own derived change, never from the finished view). Choices: a tick is never drawn before the snapshot holds it; a failed save shows a red line under the card; no cutKit copy when the completion time is unreadable. HQ rules checked read-only: jobs/ is isJtOperator() with no field allowlist, so no rules change. Not tested: two real devices (offline only). node --test 906/906; both browser checks SUITE: PASS.
