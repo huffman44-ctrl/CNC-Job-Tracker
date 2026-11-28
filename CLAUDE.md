@@ -17,6 +17,7 @@ CNC_WebApp/
 ├── js/sequence.js               — generateSequence for the To Print panel
 ├── js/job-stickers.js           — JobStickers: pure helpers for a job's sticker batches
 ├── js/vanlab-bar.js            — VanlabBar: pure helpers for the VanLab print bar on the job screen
+├── js/kit-progress.js           — KitProgress: pure helpers for the Kit progress card (five-step checklist) on VanLab job screens
 ├── js/doc-info.js               — print-queue PDF inspection/sizing; sortDrop for dropped files
 ├── js/storage.js                — Storage: Firestore wrapper + sync cache; deleteSheets() is the ONE sheet delete
 ├── js/storage-owner.js          — OwnerStore: OWNER-ONLY collections; every write is a read-modify-write transaction

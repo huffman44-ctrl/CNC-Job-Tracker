@@ -1,0 +1,185 @@
+// tools/browser-check-kit-progress.mjs — Kit progress card (spec .scratch/kit-progress, ticket 01),
+// against a PASTE-mode copy (Firebase AND endpoint disabled), never the real config. Run from the repo root:
+//   node tools/browser-check-kit-progress.mjs [screenshotDir]
+// Prints PASS:/FAIL: lines and SUITE: PASS|FAIL; exits 1 on any FAIL or thrown error.
+import { createRequire } from 'node:module';
+import { mkdtempSync, cpSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import http from 'node:http';
+
+const require = createRequire('C:/Users/Golden Boys/Documents/Agemtic Workflows/HQ/package.json');
+const { chromium } = require('playwright');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = process.argv[2] || '';
+let BASE = '';
+let failed = false;
+const assert = (c, m) => { console.log((c ? 'PASS: ' : 'FAIL: ') + m); if (!c) failed = true; };
+
+const dst = mkdtempSync(join(tmpdir(), 'cnc-kit-'));
+for (const f of ['index.html', 'css', 'js', 'assets', 'package.json']) cpSync(join(ROOT, f), join(dst, f), { recursive: true });
+const sample = readdirSync(ROOT).find(f => /^260520_.*\.html$/.test(f));   // its file name carries "Order_1195" -> a VanLab job
+cpSync(join(ROOT, sample), join(dst, sample));
+const sample2 = sample.replace(/Sheet 9\.html$/, 'Sheet 10.html');         // a second sheet of the same job
+cpSync(join(ROOT, sample), join(dst, sample2));
+const sampleOther = 'Other_Job_Sheet 1.html';                              // no order number -> a plain job
+writeFileSync(join(dst, sampleOther), readFileSync(join(ROOT, sample), 'utf8').replace(/(<div id="jobtitle">)[^<]*(<\/div>)/, '$1Fake_Other_Job_0001$2'));
+// PASTE mode: BOTH configs are overwritten in the COPY, fully written before the server listens.
+writeFileSync(join(dst, 'js/firebase-config.js'), "const FIREBASE_CONFIG = { apiKey: 'x', authDomain: 'x', projectId: 'PASTE_DISABLED', appId: 'x' };\n");
+writeFileSync(join(dst, 'js/endpoint-config.js'), "const ENDPOINT_CONFIG = { url: 'PASTE_URL', token: 'x' };\n");
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
+const dstRoot = resolve(dst);
+const server = http.createServer((req, res) => {
+  try {
+    let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (rel.endsWith('/')) rel += 'index.html';
+    const file = resolve(dstRoot, '.' + sep + rel.replace(/^[/\\]+/, ''));
+    if (file !== dstRoot && !file.startsWith(dstRoot + sep)) { res.writeHead(404); res.end('not found'); return; }
+    if (!statSync(file).isFile()) throw new Error('not a file');
+    res.writeHead(200, { 'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream' });
+    res.end(readFileSync(file));
+  } catch { res.writeHead(404); res.end('not found'); }
+});
+
+let browser;
+async function main() {
+  await new Promise((ok, bad) => { server.once('error', bad); server.listen(0, '127.0.0.1', ok); });
+  BASE = `http://127.0.0.1:${server.address().port}/`;
+  console.log('serving the temp copy at ' + BASE);
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+  browser = await chromium.launch();
+  async function fresh(files) {
+    const page = await browser.newPage();
+    page.on('dialog', d => d.accept());
+    page.on('pageerror', e => { console.log('FAIL: uncaught page error: ' + e.message); failed = true; });
+    await page.addInitScript(() => { window.print = () => {}; });
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#upload-screen:not([hidden])', { timeout: 10000 });
+    await page.setInputFiles('#file-input', files.map(f => join(dst, f)));
+    await page.waitForSelector('#projects-screen:not([hidden])');
+    await page.waitForTimeout(300);
+    await page.click('.project-card');
+    await page.waitForSelector('#content-screen:not([hidden])');
+    return page;
+  }
+  const rows = (page) => page.$$eval('#kit-card-list .kit-row', rs => rs.map(r => ({
+    key: r.dataset.step, title: r.querySelector('.kit-step-title').textContent, note: r.querySelector('.kit-step-note').textContent,
+    done: r.classList.contains('kit-row--done'), isButton: !!r.querySelector('.kit-row-btn'), hasUndo: !!r.querySelector('.kit-undo'),
+  })));
+  const rowOf = async (page, key) => (await rows(page)).find(r => r.key === key);
+
+  // ── A plain job: no card ──
+  let page = await fresh([sampleOther]);
+  assert(await page.isHidden('#kit-card'), 'plain job (no order number): no Kit progress card');
+  await page.close();
+
+  // ── A VanLab job with two sheets ──
+  page = await fresh([sample, sample2]);
+  assert(await page.isVisible('#vanlab-panel'), 'VanLab job: the print bar shows by itself');
+  assert(await page.isVisible('#kit-card'), 'VanLab job: the Kit progress card shows');
+  assert(await page.evaluate(() => document.getElementById('vanlab-panel').nextElementSibling.id === 'kit-card'), 'card sits directly under the print bar');
+  assert((await page.textContent('.kit-card-title')).trim() === 'Kit progress', 'card header says Kit progress');
+  assert((await page.textContent('#kit-card-count')).trim() === '0 of 5 done', 'header counts 0 of 5 done');
+  assert((await page.textContent('.kit-card-foot')).trim() === 'Shows in the CRM order within 15 minutes.', 'footer line present');
+  const r0 = await rows(page);
+  assert(JSON.stringify(r0.map(r => r.title)) === JSON.stringify(['Cut the kit', 'Cut the crate', 'Build the crate', 'Pack the kit', 'Pack the hardware']), 'five rows in order');
+  assert(r0[0].note === '0 of 2 sheets Complete' && !r0[0].isButton && !r0[0].done, 'Cut the kit: not a button, "0 of 2 sheets Complete"');
+  assert(await page.$eval('.kit-row--auto .kit-box', b => getComputedStyle(b).borderStyle === 'dashed'), 'Cut the kit: dashed box');
+  assert(r0.slice(1).every(r => r.isButton && r.note === 'Tap when done' && !r.hasUndo), 'hand steps: one button each, "Tap when done", no Undo');
+  assert(await page.$$eval('.kit-row-btn', bs => bs.every(b => b.getBoundingClientRect().height >= 64)), 'each hand row is at least 64px tall');
+  assert(await page.$eval('.kit-row-btn .kit-box', b => Math.round(b.getBoundingClientRect().width) === 48 && Math.round(b.getBoundingClientRect().height) === 48), 'box is 48px');
+
+  // tick
+  await page.click('.kit-row-btn[data-step="buildCrate"]');
+  const t = await rowOf(page, 'buildCrate');
+  assert(t.done && /^Someone, \d{1,2}:\d{2} (AM|PM)$/.test(t.note) && t.hasUndo, 'tick: "<who>, h:mm AM/PM" and an Undo button: ' + t.note);
+  assert((await page.textContent('#kit-card-count')).trim() === '1 of 5 done', 'header counts 1 of 5 done');
+  assert(await page.$eval('.kit-undo', b => b.getBoundingClientRect().height >= 48), 'Undo is at least 48px tall');
+  const before = t.note;
+  await page.click('.kit-row-btn[data-step="buildCrate"]');
+  assert((await rowOf(page, 'buildCrate')).note === before && (await rowOf(page, 'buildCrate')).hasUndo, 'tapping a ticked row does nothing');
+  assert((await rowOf(page, 'cutCrate')).note === 'Tap when done', 'other rows untouched');
+  // undo
+  await page.click('.kit-undo[data-step="buildCrate"]');
+  const u = await rowOf(page, 'buildCrate');
+  assert(!u.done && u.note === 'Tap when done' && !u.hasUndo, 'Undo clears the tick');
+  assert((await page.textContent('#kit-card-count')).trim() === '0 of 5 done', 'header back to 0 of 5');
+
+  // Cut the kit ticks itself: complete both sheets through the real buttons
+  async function markFirstSheetComplete() {
+    // select a sheet that is not Complete yet (the nav marks finished rows is-complete)
+    await page.click('.sheet-nav-row:not(.is-complete)');
+    // "Mark In Progress" then "Mark Complete" then the modal's confirm
+    await page.click('#sheet-detail >> text=Mark In Progress');
+    await page.click('#sheet-detail >> text=Mark Complete');
+    await page.click('#modal-confirm');
+    await page.waitForTimeout(150);
+  }
+  await markFirstSheetComplete();
+  assert((await rowOf(page, 'cutKit')).note === '1 of 2 sheets Complete' && !(await rowOf(page, 'cutKit')).done, 'one sheet Complete: "1 of 2 sheets Complete", not ticked yet');
+  await markFirstSheetComplete();
+  const ck = await rowOf(page, 'cutKit');
+  assert(ck.done && /^All 2 sheets Complete · last one .+, \d{1,2}:\d{2} (AM|PM)$/.test(ck.note) && !ck.isButton && !ck.hasUndo, 'last sheet Complete ticks "Cut the kit" live: ' + ck.note);
+  assert((await page.textContent('#kit-card-count')).trim() === '1 of 5 done', 'header counts the derived step');
+
+  // all five -> green line
+  assert(await page.isHidden('#kit-card-ready'), 'no ready line until all five are done');
+  for (const k of ['cutCrate', 'buildCrate', 'packKit', 'packHardware']) await page.click(`.kit-row-btn[data-step="${k}"]`);
+  assert((await page.textContent('#kit-card-count')).trim() === '5 of 5 done', 'header counts 5 of 5 done');
+  assert(await page.isVisible('#kit-card-ready') && (await page.textContent('#kit-card-ready')).trim() === 'Kit is packed and ready to go.', 'all five: green "Kit is packed and ready to go."');
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'kit-card-all-done.png') });
+  await page.click('.kit-undo[data-step="packHardware"]');
+  await page.click('.kit-undo[data-step="packKit"]');
+
+  // moving a sheet back off Complete un-ticks the derived step
+  await page.click('.sheet-nav-row.selected');
+  await page.click('#sheet-detail >> text=Clear Record');
+  await page.click('#clear-confirm');
+  await page.waitForTimeout(150);
+  const back = await rowOf(page, 'cutKit');
+  assert(!back.done && back.note === '1 of 2 sheets Complete', 'clearing a sheet un-ticks "Cut the kit": ' + back.note);
+
+  // desktop screenshot (with a couple of ticks so both looks show)
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.waitForTimeout(150);
+  if (SHOTS) await page.locator('#kit-card').screenshot({ path: join(SHOTS, 'kit-card-desktop.png') });
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'kit-card-desktop-full.png') });
+
+  // dark mode renders
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  assert(await page.evaluate(() => { const c = getComputedStyle(document.querySelector('.kit-row-btn')); return c.backgroundColor !== 'rgb(255, 255, 255)'; }), 'dark mode: rows are not white');
+  if (SHOTS) await page.locator('#kit-card').screenshot({ path: join(SHOTS, 'kit-card-dark.png') });
+  await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+
+  // phone width
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(150);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= 390), '390px wide: no sideways scroll');
+  assert(await page.evaluate(() => [...document.querySelectorAll('#kit-card button')].every(e => e.getBoundingClientRect().right <= 390)), '390px wide: every card control fits on screen');
+  if (SHOTS) await page.locator('#kit-card').screenshot({ path: join(SHOTS, 'kit-card-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 900 });
+
+  // hidden when the job is closed, back when it reopens
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.isHidden('#kit-card'), 'card hidden after leaving the job');
+  await page.click('.project-card');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  assert(await page.isVisible('#kit-card'), 'card back when the VanLab job opens again');
+  await page.close();
+
+  await browser.close();
+}
+
+let crashed = false;
+try { await main(); } catch (e) { crashed = true; console.log('FAIL: threw: ' + (e && e.stack || e)); }
+finally {
+  try { await browser?.close(); } catch {}
+  server.close();
+  try { rmSync(dst, { recursive: true, force: true }); } catch {}
+}
+console.log('SUITE: ' + (failed || crashed ? 'FAIL' : 'PASS'));
+process.exit(failed || crashed ? 1 : 0);

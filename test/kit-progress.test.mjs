@@ -1,0 +1,131 @@
+// KitProgress — the five-step kit checklist on VanLab job sheets (spec .scratch/kit-progress, ticket 01).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const KitProgress = require('../js/kit-progress.js');
+
+const NOW = new Date(2026, 10, 25, 15, 30).getTime();
+const at = (d, h, m) => new Date(2026, 10, d, h, m).toISOString();
+const sheets = (n) => Array.from({ length: n }, (_, i) => ({ fileKey: 'k' + i }));
+
+test('the five steps, in order, with their titles', () => {
+  assert.deepEqual(KitProgress.STEPS.map(s => s.key), ['cutKit', 'cutCrate', 'buildCrate', 'packKit', 'packHardware']);
+  assert.deepEqual(KitProgress.STEPS.map(s => s.title), ['Cut the kit', 'Cut the crate', 'Build the crate', 'Pack the kit', 'Pack the hardware']);
+});
+
+test('cutKitState: a job with no sheets is not done', () => {
+  assert.deepEqual(KitProgress.cutKitState([], {}), { done: false, cut: 0, total: 0, at: null, by: null });
+});
+
+test('cutKitState: some sheets complete, in-progress and untouched ones do not count', () => {
+  const c = { k0: { status: 'complete', completedAt: at(25, 9, 0), operator: 'Collin' }, k1: { status: 'in-progress' } };
+  const s = KitProgress.cutKitState(sheets(3), c);
+  assert.equal(s.done, false);
+  assert.equal(s.cut, 1);
+  assert.equal(s.total, 3);
+});
+
+test('cutKitState: all complete — latest completedAt wins and its operator is by', () => {
+  const c = {
+    k0: { status: 'complete', completedAt: at(25, 9, 0), operator: 'Travis' },
+    k1: { status: 'complete', completedAt: at(25, 15, 10), operator: 'Collin' },
+    k2: { status: 'complete', completedAt: at(24, 16, 0), operator: 'Travis' },
+  };
+  const s = KitProgress.cutKitState(sheets(3), c);
+  assert.equal(s.done, true);
+  assert.equal(s.cut, 3);
+  assert.equal(s.at, new Date(at(25, 15, 10)).getTime());
+  assert.equal(s.by, 'Collin');
+});
+
+test('cutKitState: one sheet moved back to In Progress un-ticks the step', () => {
+  const c = {
+    k0: { status: 'complete', completedAt: at(25, 9, 0), operator: 'Collin' },
+    k1: { status: 'in-progress' },
+  };
+  const s = KitProgress.cutKitState(sheets(2), c);
+  assert.equal(s.done, false);
+  assert.equal(s.cut, 1);
+});
+
+test('cutKitState: an unreadable completedAt does not break it; blank operator reads Someone', () => {
+  const s = KitProgress.cutKitState(sheets(1), { k0: { status: 'complete', completedAt: 'garbage', operator: '' } });
+  assert.equal(s.done, true);
+  assert.equal(s.at, null);
+});
+
+test('progressFrom: keeps the four hand steps, drops cutKit and malformed entries', () => {
+  const doc = { kitProgress: {
+    orderNum: '1234',
+    cutKit: { at: 1, by: 'Collin', auto: true },
+    cutCrate: { at: 1000, by: 'Collin' },
+    buildCrate: { at: 'soon', by: 'Collin' },
+    packKit: 'yes',
+    packHardware: { at: 2000, by: '  ' },
+  } };
+  assert.deepEqual(KitProgress.progressFrom(doc), {
+    cutCrate: { at: 1000, by: 'Collin' },
+    packHardware: { at: 2000, by: 'Someone' },
+  });
+  assert.deepEqual(KitProgress.progressFrom(null), {});
+  assert.deepEqual(KitProgress.progressFrom({}), {});
+  assert.deepEqual(KitProgress.progressFrom({ kitProgress: 'x' }), {});
+});
+
+const cutNot = { done: false, cut: 9, total: 12, at: null, by: null };
+const cutDone = { done: true, cut: 12, total: 12, at: new Date(2026, 10, 25, 15, 10).getTime(), by: 'Collin' };
+
+test('stepView: an unticked hand step says Tap when done', () => {
+  assert.deepEqual(KitProgress.stepView('cutCrate', null, cutNot, NOW),
+    { key: 'cutCrate', title: 'Cut the crate', done: false, auto: false, note: 'Tap when done', canUndo: false });
+});
+
+test('stepView: a ticked hand step names who and when, and can be undone', () => {
+  const rec = { at: new Date(2026, 10, 25, 10, 42).getTime(), by: 'Collin' };
+  const v = KitProgress.stepView('buildCrate', rec, cutNot, NOW);
+  assert.equal(v.done, true);
+  assert.equal(v.note, 'Collin, 10:42 AM');
+  assert.equal(v.canUndo, true);
+});
+
+test('stepView: a tick from another day adds the date', () => {
+  const rec = { at: new Date(2026, 10, 24, 14, 5).getTime(), by: 'Travis' };
+  assert.equal(KitProgress.stepView('packKit', rec, cutNot, NOW).note, 'Travis, 11/24 2:05 PM');
+});
+
+test('stepView: Cut the kit counts sheets until all are Complete, never has Undo', () => {
+  const v = KitProgress.stepView('cutKit', null, cutNot, NOW);
+  assert.deepEqual(v, { key: 'cutKit', title: 'Cut the kit', done: false, auto: true, note: '9 of 12 sheets Complete', canUndo: false });
+});
+
+test('stepView: Cut the kit done names the last sheet and when', () => {
+  const v = KitProgress.stepView('cutKit', null, cutDone, NOW);
+  assert.equal(v.done, true);
+  assert.equal(v.auto, true);
+  assert.equal(v.canUndo, false);
+  assert.equal(v.note, 'All 12 sheets Complete · last one Collin, 3:10 PM');
+});
+
+test('stepView: Cut the kit done on another day shows the date; one sheet reads singular; zero sheets', () => {
+  const old = { ...cutDone, at: new Date(2026, 10, 24, 15, 10).getTime() };
+  assert.equal(KitProgress.stepView('cutKit', null, old, NOW).note, 'All 12 sheets Complete · last one Collin, 11/24 3:10 PM');
+  assert.equal(KitProgress.stepView('cutKit', null, { done: true, cut: 1, total: 1, at: cutDone.at, by: 'Collin' }, NOW).note, 'All 1 sheet Complete · last one Collin, 3:10 PM');
+  assert.equal(KitProgress.stepView('cutKit', null, { done: false, cut: 0, total: 0, at: null, by: null }, NOW).note, '0 of 0 sheets Complete');
+});
+
+test('stepView: an unknown step throws', () => {
+  assert.throws(() => KitProgress.stepView('nope', null, cutNot, NOW));
+});
+
+test('views: all five in order, and summary counts them', () => {
+  const printed = { cutCrate: { at: 1, by: 'Collin' }, packKit: { at: 2, by: 'Collin' } };
+  const vs = KitProgress.views(printed, cutDone, NOW);
+  assert.deepEqual(vs.map(v => v.key), ['cutKit', 'cutCrate', 'buildCrate', 'packKit', 'packHardware']);
+  assert.deepEqual(KitProgress.summary(vs), { count: 3, allDone: false });
+  const rec = { at: 1, by: 'C' };
+  const all = KitProgress.views({ cutCrate: rec, buildCrate: rec, packKit: rec, packHardware: rec }, cutDone, NOW);
+  assert.deepEqual(KitProgress.summary(all), { count: 5, allDone: true });
+  assert.deepEqual(KitProgress.summary(KitProgress.views({}, cutNot, NOW)), { count: 0, allDone: false });
+});

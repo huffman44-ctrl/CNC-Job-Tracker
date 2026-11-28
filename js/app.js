@@ -1110,6 +1110,7 @@ function sheetStatusClass(sheet) {
 function renderAllSheets() {
   const displaySheets = getDisplaySheets();
   drawOwnerPanel(displaySheets);
+  renderKitCard(displaySheets);
   headerSheetCount.textContent = `${displaySheets.length} sheet${displaySheets.length !== 1 ? 's' : ''}`;
 
   if (!displaySheets.length) {
@@ -2054,6 +2055,56 @@ function vanlabUndoPrinted(kind) {
   });
 }
 
+// ── Kit progress card (spec .scratch/kit-progress, ticket 01) ──
+// Shown under the print bar only when the bar showed by itself (vanlabAuto). Ticket 01 keeps hand ticks
+// in this tab only (kitTicks, keyed by job name); ticket 02 saves them to the job doc. "Cut the kit"
+// is derived from the sheets' completions on every paint, so renderAllSheets keeps it live.
+const kitCard      = document.getElementById('kit-card');
+const kitCardList  = document.getElementById('kit-card-list');
+const kitCardCount = document.getElementById('kit-card-count');
+const kitCardReady = document.getElementById('kit-card-ready');
+const kitTicks = {};
+const KIT_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+function renderKitCard(displaySheets) {
+  const show = !!currentProject && vanlabAuto && vanlabJobKey !== null && !contentScreen.hidden;
+  kitCard.hidden = !show;
+  if (!show) return;
+  const sheets = displaySheets || getDisplaySheets();
+  const comps = {};
+  for (const s of sheets) comps[s.fileKey] = Storage.get(s.fileKey, 'sheet');
+  const cut = KitProgress.cutKitState(sheets, comps);
+  const views = KitProgress.views(kitTicks[currentProject] || {}, cut, Date.now());
+  const sum = KitProgress.summary(views);
+  kitCardCount.textContent = `${sum.count} of ${views.length} done`;
+  kitCardReady.hidden = !sum.allDone;
+  kitCardList.innerHTML = views.map(v => {
+    const box = `<span class="kit-box${v.done ? ' kit-box--done' : ''}${v.auto ? ' kit-box--auto' : ''}">${v.done ? KIT_CHECK_SVG : ''}</span>`;
+    const text = `<span class="kit-text"><span class="kit-step-title">${escHtml(v.title)}</span><span class="kit-step-note">${escHtml(v.note)}</span></span>`;
+    if (v.auto) {
+      return `<div class="kit-row kit-row--auto${v.done ? ' kit-row--done' : ''}" data-step="${v.key}">${box}${text}<span class="kit-auto-tag">ticks itself</span></div>`;
+    }
+    const undo = v.canUndo ? `<button type="button" class="kit-undo" data-step="${v.key}">Undo</button>` : '';
+    return `<div class="kit-row${v.done ? ' kit-row--done' : ''}" data-step="${v.key}"><button type="button" class="kit-row-btn" data-step="${v.key}">${box}${text}</button>${undo}</div>`;
+  }).join('');
+}
+
+kitCardList.addEventListener('click', e => {
+  if (!currentProject) return;
+  const undo = e.target.closest('.kit-undo');
+  if (undo) {
+    if (kitTicks[currentProject]) delete kitTicks[currentProject][undo.dataset.step];
+    renderKitCard();
+    return;
+  }
+  const row = e.target.closest('.kit-row-btn');
+  if (!row) return;
+  const ticks = kitTicks[currentProject] || (kitTicks[currentProject] = {});
+  if (ticks[row.dataset.step]) return;   // an already-ticked row does nothing; Undo is the only way back
+  ticks[row.dataset.step] = VanlabBar.record(pqDisplayName(pqCurrentEmail()), Date.now());
+  renderKitCard();
+});
+
 // The bar belongs to one job (and its order number): showContentScreen calls this on every paint,
 // and only a different job/order — or vanlabForgetJob() on a fresh open — resets it and looks the order up again.
 // A VanLab job (one order number in its sheet names) gets the bar by itself and no header button;
@@ -2062,6 +2113,7 @@ let vanlabJobKey = null;
 function vanlabForgetJob() {
   vanlabJobKey = null;
   vanlabPanel.hidden = true;
+  kitCard.hidden = true;
   vanlabEpoch++;
   vanlabExpanded = false;
   vanlabUnwatchJob();

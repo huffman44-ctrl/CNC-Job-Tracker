@@ -1875,6 +1875,49 @@ body {
 }
 .vanlab-van-select { max-width: 160px; }
 
+/* ── Kit progress card (spec .scratch/kit-progress) — under the VanLab print bar ── */
+.kit-card { padding: 12px 20px; border-bottom: 1px solid var(--gray-200); background: var(--gray-50); border-left: 4px solid var(--green); }
+.kit-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.kit-card-title { font: 800 1.25rem 'Barlow Condensed', sans-serif; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink); }
+[data-theme="dark"] .kit-card-title { color: var(--orange-2); }
+.kit-card-count { font-weight: 700; font-size: 0.9rem; color: var(--gray-500); }
+.kit-card-list { display: flex; flex-direction: column; gap: 8px; }
+.kit-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.kit-row-btn, .kit-row--auto {
+  flex: 1 1 auto; min-width: 0; min-height: 64px; display: flex; align-items: center; gap: 14px;
+  padding: 8px 14px; text-align: left; font: inherit; color: var(--gray-800);
+  background: var(--white); border: 1.5px solid var(--gray-300); border-radius: var(--radius);
+}
+.kit-row-btn { cursor: pointer; }
+.kit-row-btn:hover { border-color: var(--green); }
+.kit-row-btn:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.kit-row--done .kit-row-btn, .kit-row--auto.kit-row--done { border-color: var(--green); background: var(--green-light); }
+.kit-row--done .kit-row-btn { cursor: default; }
+.kit-box {
+  flex: 0 0 48px; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;
+  border: 2.5px solid var(--gray-300); border-radius: var(--radius-sm); background: transparent; color: #fff;
+}
+.kit-box svg { width: 30px; height: 30px; }
+.kit-box--auto { border-style: dashed; }
+.kit-box--done { background: var(--green); border-color: var(--green); border-style: solid; }
+.kit-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kit-step-title { font-weight: 700; font-size: 1.05rem; overflow-wrap: anywhere; }
+.kit-step-note { font-size: 0.85rem; color: var(--gray-500); overflow-wrap: anywhere; }
+.kit-auto-tag { flex: 0 0 auto; margin-left: auto; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gray-500); border: 1px solid var(--gray-300); border-radius: 999px; padding: 2px 8px; }
+.kit-undo {
+  flex: 0 0 auto; min-height: 48px; min-width: 64px; align-self: center; padding: 0 14px; cursor: pointer;
+  font: 700 0.85rem 'Barlow', sans-serif; color: var(--orange); background: transparent;
+  border: 1.5px solid var(--gray-300); border-radius: var(--radius);
+}
+.kit-undo:hover { border-color: var(--orange); }
+.kit-card-ready { margin-top: 10px; font-weight: 700; color: var(--green); }
+.kit-card-foot { margin-top: 8px; font-size: 0.78rem; color: var(--gray-500); }
+@media (max-width: 600px) {
+  .kit-card { padding: 10px 12px; }
+  .kit-row-btn, .kit-row--auto { gap: 10px; padding: 8px 10px; }
+  .kit-auto-tag { display: none; }
+}
+
 /* ── Print queue panel (projects screen) ── */
 .print-queue-btn--pending, .print-queue-btn--pending:hover {
   background: var(--orange); color: var(--text-inverse); border-color: var(--orange);

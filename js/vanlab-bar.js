@@ -140,7 +140,7 @@ const VanlabBar = (() => {
     return { allDone, collapsed: allDone && !expanded };
   }
 
-  return { forJob, heading, buttonTitle, stickerCount, record, printedFrom, itemView, barState, sourceNote, customerLine, ageWords, staleNote, checkedNote, successStatus, conflictText, KINDS: Object.keys(TITLES) };
+  return { forJob, heading, buttonTitle, stickerCount, record, printedFrom, when, itemView, barState, sourceNote, customerLine, ageWords, staleNote, checkedNote, successStatus, conflictText, KINDS: Object.keys(TITLES) };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = VanlabBar;

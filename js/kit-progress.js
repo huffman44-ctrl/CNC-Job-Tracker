@@ -1,0 +1,82 @@
+/**
+ * KitProgress — pure logic for the Kit progress card on VanLab job screens (spec .scratch/kit-progress).
+ *   STEPS                                  [{ key, title }] — the five steps in display order
+ *   cutKitState(sheets, completions)       { done, cut, total, at, by } — sheets = [{ fileKey }], completions = { fileKey: record }
+ *                                          done = >=1 sheet and every sheet status 'complete'; at = latest completedAt as epoch ms
+ *                                          (null if unreadable), by = that sheet's operator ('Someone' if blank)
+ *   progressFrom(jobDoc)                   the four hand-ticked { at, by } records from jobDoc.kitProgress; malformed ones dropped
+ *   stepView(key, rec, cutState, now)      { key, title, done, auto, note, canUndo } for one row
+ *   views(progress, cutState, now)         all five stepViews in order
+ *   summary(views)                         { count, allDone }
+ * No DOM, no Firestore, no clock. Browser global `KitProgress`; module.exports for node --test.
+ */
+const KitProgress = (() => {
+  const VB = (typeof VanlabBar !== 'undefined') ? VanlabBar : require('./vanlab-bar.js');
+  const STEPS = [
+    { key: 'cutKit', title: 'Cut the kit' },
+    { key: 'cutCrate', title: 'Cut the crate' },
+    { key: 'buildCrate', title: 'Build the crate' },
+    { key: 'packKit', title: 'Pack the kit' },
+    { key: 'packHardware', title: 'Pack the hardware' },
+  ];
+  const HAND = STEPS.slice(1).map(s => s.key);
+
+  function cutKitState(sheets, completions) {
+    const list = sheets || [];
+    const comps = completions || {};
+    let cut = 0, lastAt = null, lastBy = null;
+    for (const s of list) {
+      const rec = comps[s.fileKey];
+      if (!rec || rec.status !== 'complete') continue;
+      cut++;
+      const t = new Date(rec.completedAt).getTime();
+      if (Number.isFinite(t) && (lastAt === null || t >= lastAt)) {
+        lastAt = t;
+        lastBy = String(rec.operator || '').trim() || 'Someone';
+      }
+    }
+    const done = list.length > 0 && cut === list.length;
+    return { done, cut, total: list.length, at: done ? lastAt : null, by: done ? (lastBy || 'Someone') : null };
+  }
+
+  function progressFrom(jobDoc) {
+    const raw = (jobDoc && jobDoc.kitProgress && typeof jobDoc.kitProgress === 'object') ? jobDoc.kitProgress : {};
+    const out = {};
+    for (const key of HAND) {
+      const r = raw[key];
+      if (r && typeof r === 'object' && Number.isFinite(r.at)) out[key] = VB.record(r.by, r.at);
+    }
+    return out;
+  }
+
+  function stepView(key, rec, cutState, now) {
+    const step = STEPS.find(s => s.key === key);
+    if (!step) throw new Error('unknown kit step: ' + key);
+    if (key === 'cutKit') {
+      const c = cutState || { done: false, cut: 0, total: 0 };
+      let note;
+      if (c.done) {
+        const sheets = 'All ' + c.total + ' sheet' + (c.total === 1 ? '' : 's') + ' Complete';
+        note = c.at === null ? sheets : sheets + ' · last one ' + c.by + ', ' + VB.when(c.at, now);
+      } else {
+        note = c.cut + ' of ' + c.total + ' sheets Complete';
+      }
+      return { key, title: step.title, done: !!c.done, auto: true, note, canUndo: false };
+    }
+    if (!rec) return { key, title: step.title, done: false, auto: false, note: 'Tap when done', canUndo: false };
+    return { key, title: step.title, done: true, auto: false, note: rec.by + ', ' + VB.when(rec.at, now), canUndo: true };
+  }
+
+  function views(progress, cutState, now) {
+    return STEPS.map(s => stepView(s.key, (progress || {})[s.key] || null, cutState, now));
+  }
+
+  function summary(vs) {
+    const count = vs.filter(v => v.done).length;
+    return { count, allDone: count === STEPS.length };
+  }
+
+  return { STEPS, cutKitState, progressFrom, stepView, views, summary };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = KitProgress;
