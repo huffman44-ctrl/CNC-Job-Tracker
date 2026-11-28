@@ -1,5 +1,5 @@
 // Ticket 04: the VanLab lock (planLock kind 'vanlab'), import/cancel with no jobBilling docs,
-// and the Order Log write-back after Imported OK. Fake names only.
+// and the CRM write-back after Imported OK. Fake names only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -135,7 +135,7 @@ test('vanlab lock writes to the fake Firestore: no jobBilling doc anywhere', asy
   assert.equal(db._data.jobBilling, undefined);
 });
 
-test('Imported OK: Master log then Order Log once with (orderNum, number, token); both ok -> logWritten', async () => {
+test('Imported OK: Master log then CRM once with (orderNum, number, token); both ok -> logWritten', async () => {
   const db = setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   const inv = await InvoiceStore.markImported(3601, BY);
@@ -147,7 +147,7 @@ test('Imported OK: Master log then Order Log once with (orderNum, number, token)
   assert.equal(dataOf(db, 'invoices', '3601').logWritten, true);
 });
 
-test('Order Log refusal: logWritten false, prefixed error, invoice stays imported; Retry calls both again and clears', async () => {
+test('CRM refusal: logWritten false, prefixed error, invoice stays imported; Retry calls both again and clears', async () => {
   const db = setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   setImpl = async () => ({ ok: false, error: 'GB Invoice # already holds 3601' });
@@ -161,7 +161,7 @@ test('Order Log refusal: logWritten false, prefixed error, invoice stays importe
   assert.equal(again.logWritten, true); assert.equal(again.logError, null); assert.ok(again.logWrittenAt);
 });
 
-test('Master fails + Order Log ok -> "Master Job Log: ..." and the Order Log write still ran', async () => {
+test('Master fails + CRM ok -> "Master Job Log: ..." and the CRM write still ran', async () => {
   setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   upsertImpl = async () => { throw new Error('Apps Script timed out'); };
@@ -170,7 +170,7 @@ test('Master fails + Order Log ok -> "Master Job Log: ..." and the Order Log wri
   assert.equal(setCalls.length, 1);
 });
 
-test('both fail -> both parts joined with " · "; a thrown Order Log error uses its message', async () => {
+test('both fail -> both parts joined with " · "; a thrown CRM error uses its message', async () => {
   setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   upsertImpl = async () => ({ ok: false, error: 'row 2 has no key' });
@@ -189,7 +189,7 @@ test('missing deps.vanlabSetInvoice -> not-set-up message (Master ok)', async ()
   assert.equal(dataOf(db, 'invoices', '3601').status, 'imported');
 });
 
-test('offline Order Log reply: failure with a database, success without one', async () => {
+test('offline CRM reply: failure with a database, success without one', async () => {
   setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   setImpl = async () => ({ ok: true, written: false, offline: true });
@@ -209,7 +209,7 @@ test('Cancel of a vanlab invoice never calls vanlabSetInvoice', async () => {
   assert.equal(dataOf(db, 'customerBilling', 'cust_vl').openInvoice, null);
 });
 
-test('Add PO on an imported vanlab invoice rewrites the log and the Order Log again', async () => {
+test('Add PO on an imported vanlab invoice rewrites the log and the CRM again', async () => {
   setup();
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   await InvoiceStore.markImported(3601, BY);
@@ -290,7 +290,7 @@ test('jobKeysOf defence: a vanlab-kind invoice that carries labor lines still re
   assert.equal(dataOf(db, 'jobBilling', 'proj_a').laborLines[0].status, 'unbilled');
 });
 
-test('vanlab invoice with no order number: Order Log part fails with its own message, no call', async () => {
+test('vanlab invoice with no order number: CRM part fails with its own message, no call', async () => {
   const db = setup();
   db._seed('invoices', '3601', { number: 3601, status: 'imported', kind: 'vanlab', vanlab: {}, customerName: 'X', sheetKeys: ['v1'], perSheet: { v1: { row: rowFor('v1') } } });
   const inv = await InvoiceStore.writeBack(3601, BY);

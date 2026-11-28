@@ -133,7 +133,8 @@ async function main() {
     Endpoint.vanlabOrder = async n => {
       n = String(n);
       window.__vl.orders[n] = (window.__vl.orders[n] || 0) + 1;
-      if (n === '9904') return { ok: false, error: stale };
+      // The script answers { ok: false, error } for a stale feed; the real Endpoint.post THROWS on that reply.
+      if (n === '9904') throw Object.assign(new Error(stale), { endpointError: true });
       if (orders[n]) return JSON.parse(JSON.stringify(orders[n]));
       if (n === '9903' && window.__vl.found9903) return JSON.parse(JSON.stringify(window.__vl.found9903));
       return { notFound: true };
@@ -256,10 +257,10 @@ async function main() {
   assert(await r9903.count() === 1 && /Order 9903 isn't in the CRM yet\. Add it there, wait for the 15-minute copy, then click Check again\./.test(await r9903.textContent()) && await r9903.locator('button[data-act="vl-check"]').count() === 1 && !(await rowReady(page, 9903)), '2 Order 9903 says it isn\'t in the CRM yet, has Check again and no Bill button');
   const r9904 = vlRow(page, 9904);
   await page.waitForFunction(() => /Couldn't read the CRM copy/.test((document.querySelector('.billing-row[data-order="9904"]') || {}).textContent || ''), null, { timeout: 10000 }).catch(() => {});
-  assert(await r9904.count() === 1 && (await r9904.textContent()).includes(STALE_FEED) && !(await rowReady(page, 9904)), '2 Order 9904 (stale CRM copy) shows the stale-feed message and no Bill button');
+  assert(await r9904.count() === 1 && (await r9904.textContent()).includes("Couldn't read the CRM copy: " + STALE_FEED) && !(await rowReady(page, 9904)), '2 Order 9904 (stale CRM copy) shows the stale-feed message and no Bill button');
   assert(await page.locator('.billing-card', { hasText: 'Cedar Hollow Signs' }).count() === 1, '2 the studio customer (Cedar Hollow Signs) still has its card next to VanLab');
   const vlCalls = await page.evaluate(() => window.__vl);
-  assert(vlCalls.prices === 1 && vlCalls.orders['9901'] === 1 && vlCalls.orders['9902'] === 1 && vlCalls.orders['9903'] === 1, `2 each order looked up once, prices read once (${JSON.stringify(vlCalls)})`);
+  assert(vlCalls.prices === 1 && vlCalls.orders['9901'] === 1 && vlCalls.orders['9902'] === 1 && vlCalls.orders['9903'] === 1 && vlCalls.orders['9904'] === 1, `2 each order looked up once, prices read once (${JSON.stringify(vlCalls)})`);
 
   // ── 3. Order 9903 gets added to the CRM → Check again ──
   await page.evaluate(o => { window.__vl.found9903 = o; }, ORDER_9903);
@@ -332,6 +333,9 @@ async function main() {
   const after = await page.evaluate(n => { const i = InvoiceStore.get(n); return { status: i.status, logWritten: i.logWritten, calls: window.__vl.setInvoice }; }, Number(n1));
   assert(after.status === 'imported' && after.logWritten === true, `5 Imported OK: the invoice is imported and logWritten is true (${JSON.stringify(after)})`);
   assert(after.calls.length === 1 && after.calls[0][0] === '9901' && after.calls[0][1] === Number(n1), `5 vanlabSetInvoice called exactly once with ("9901", ${n1}) (${JSON.stringify(after.calls)})`);
+  await page.waitForFunction(() => /sent to the CRM/.test(document.getElementById('billing-done-screen').textContent), null, { timeout: 10000 }).catch(() => {});
+  const doneText = await page.locator('#billing-done-screen').textContent();
+  assert(doneText.includes('Invoice number sent to the CRM (shows there within 15 minutes).') && !/Order Log/.test(doneText), '5 the Done screen says the invoice number was sent to the CRM (and never mentions the Order Log)');
   await page.click('#billing-done-screen [data-act="next"]');
   await page.waitForSelector('#billing-screen:not([hidden])');
   await page.waitForFunction(() => !/Loading/.test(document.getElementById('billing-customers').textContent));

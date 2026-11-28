@@ -100,7 +100,7 @@ test('state: already-billed from sheetBilling (in-progress and billed), never pr
   assert.equal(one(world({ jobs: { J: { sheets: sheets2 } }, customers: CB() })).state, 'already-billed');
 });
 
-test('state: already-billed from the Order Log gbInvoice', () => {
+test('state: already-billed from the CRM gbInvoice', () => {
   const r = one(world({ jobs: { J: { sheets: parts(2) } }, customers: CB(), orders: { '1213': lookup({ gbInvoice: '3627' }) } }));
   assert.equal(r.state, 'already-billed');
   assert.equal(r.reason, 'The CRM shows this order on invoice 3627.');

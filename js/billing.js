@@ -380,7 +380,7 @@ const BillingScreen = (() => {
     try {
       const r = await InvoiceStore.writeBack(number, opts.currentEmail());
       const failed = !!(r && r.logWritten === false);
-      setStatus(failed ? `The log still could not be updated: ${r.logError || 'unknown reason'}` : `The Master Job Log is updated for invoice ${number}.`, failed);
+      setStatus(failed ? `The log still could not be updated: ${r.logError || 'unknown reason'}` : BillingDone.retryOkText({ ...(r || {}), number }), failed);
     } catch (e) {
       setStatus(`Couldn't retry the log update for invoice ${number} — ${(e && e.message) || e}`, true);
     }

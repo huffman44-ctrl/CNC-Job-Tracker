@@ -2,7 +2,7 @@
 
 Written 2026-11-28 for Travis. One step at a time; Claude walks through it with you in a session. Nothing here happens without your OK on that step. This file is in a public repo: no real ids, uids or names go in it.
 
-Order matters: the website change is invisible until step 4 switches VanLab on, so it can go up first and nothing changes for anyone.
+Order matters: the website change is invisible until VanLab is switched on (item 5 under steps 3–5), so it can go up first and nothing changes for anyone.
 
 ## 0. Before go-live (Claude, with your OK)
 - Final whole-branch review on Fable — done 2026-11-28, verdict GO; its fixes are in.
@@ -21,7 +21,13 @@ Order matters: the website change is invisible until step 4 switches VanLab on, 
 - Nothing looks different yet: VanLab is still "Billed outside this app".
 
 ## 3–5. Apps Script, switching VanLab on, the first real bill
-Replaced by the CRM-based build: follow `../vanlab-billing-crm/spec.md` § Go-live (Entity Store feed columns first, then the live Apps Script paste with the three doPost lines and a New version on the existing deployment, then fill `gb.invoice` in the CRM for orders already billed by hand and set the start date, then Settings › Customers › VanLab Holdings: price list → **VanLab kits**, untick **Billed outside this app**, bill one real order and check QuickBooks → the CRM within 15 minutes). The Order Log access and header checks are no longer needed: billing reads the Sticker Feed (a CRM copy), not the Order Log.
+Replaced by the CRM-based build: follow `../vanlab-billing-crm/spec.md` § Go-live, in its order. The Order Log access and header checks are gone: billing reads the Sticker Feed (a CRM copy), never the Order Log.
+1. Entity Store: ship its tickets 01 + 02 with `INTRADAY_INVOICE_SYNC` OFF, check one dry run, turn the feed columns on, and read back K / O / U on the feed for three known orders against the CRM.
+2. Live Apps Script: paste only the VanLab block (now reading the feed) and the three doPost lines — never the whole repo file — then **Deploy → Manage deployments → the deployment whose URL matches the tracker → Edit (pencil) → Version: New version → Deploy** (a brand-new deployment gets a new URL the tracker wouldn't see).
+3. Fill **GB invoice #** in the CRM for every order already billed by hand (those orders then refuse to bill again even if they show). Then Settings › Customers › **VanLab Holdings** → VanLab bills start on → **the day after the last cut day you billed by hand** → **Save**. Sheets cut ON the start date count as new; everything cut before it never shows (an order fully cut before that date but not yet billed by hand will not show either — bill it by hand).
+4. Turn `INTRADAY_INVOICE_SYNC` on (without it the invoice number never reaches the CRM).
+5. Switch VanLab on, same Settings card: Price list → **VanLab kits**, untick **Billed outside this app**. VanLab jobs don't take design/CAM hours: bill that time with **Re-CAM** on the order (a VanLab job with hours entered shows under "Needs attention" until they're deleted from its job card).
+6. Bill one real order: Billing → the VanLab Holdings card → the first order that says ready; check van, ship / pickup / install, sheet count and total against how you'd have typed it by hand. Bill → check the number in QuickBooks → Download → import → **Imported OK**. Within 15 minutes the CRM shows that **GB invoice #**. If anything is off, stop — Cancel undoes a bill that wasn't imported.
 
 ## Later — Eva
 When Eva starts billing, all three, or she'll hit a wall somewhere:

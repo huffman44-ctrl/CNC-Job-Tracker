@@ -31,15 +31,26 @@ const BillingDone = (() => {
     return isLaborOnly(inv) ? "Those lines won't show up in billing again." : "Those sheets won't show up in billing again.";
   }
 
+  // A VanLab invoice's write-back is queued for the CRM (the Sticker Feed's Invoiced tab; Entity Store's 15-minute
+  // run copies it in), so success says "sent", not "in the CRM".
+  const CRM_SENT = 'Invoice number sent to the CRM (shows there within 15 minutes).';
+  const isVanlab = inv => !!(inv && inv.kind === 'vanlab');   // same test InvoiceStore.writeBack uses
+
   // null for a labor-only invoice (no log rows exist).
   function logLine(inv) {
     if (isLaborOnly(inv)) return null;
     if (inv.logWritten) {
       const k = inv.sheetKeys.length;
       const base = `The Master Job Log now has #${inv.number} on ${k === 1 ? 'its 1 row' : `all ${k} rows`}.`;
-      return inv.vanlab ? base + ' Invoice number sent to the CRM (shows there within 15 minutes).' : base;
+      return isVanlab(inv) ? base + ' ' + CRM_SENT : base;
     }
     return `The log could not be updated (${inv.logError || 'unknown reason'}) — retry from Billing.`;
+  }
+
+  // Billing › Recent invoices: the status line after a Retry log update that worked.
+  function retryOkText(inv) {
+    const base = `The Master Job Log is updated for invoice ${inv.number}.`;
+    return isVanlab(inv) ? base + ' ' + CRM_SENT : base;
   }
 
   const POLINE = 'Add the PO number any time from Billing › Recent invoices when the customer sends it.';
@@ -110,7 +121,7 @@ const BillingDone = (() => {
     else if (b.dataset.act === 'jobs') { byId('billing-done-screen').hidden = true; opts.onBack(); }
   }
 
-  return { init, show, render, headline, wontShowLine, logLine, recentRow, importedText, POLINE };
+  return { init, show, render, headline, wontShowLine, logLine, retryOkText, recentRow, importedText, POLINE, CRM_SENT };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BillingDone;

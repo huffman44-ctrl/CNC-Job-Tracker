@@ -39,3 +39,18 @@ test('recentRow: failed log shows the reason; missing fields do not throw', () =
   const e = BD.recentRow({ number: 1 }, String);
   assert.equal(e.po, ''); assert.equal(e.total, ''); assert.equal(e.imported, '');
 });
+
+test('logLine: a VanLab invoice adds the CRM line on success, keeps the failure text otherwise', () => {
+  const vl = o => sheetsInv({ kind: 'vanlab', vanlab: { orderNum: '4417' }, sheetKeys: ['a', 'b', 'c'], ...o });
+  assert.equal(BD.CRM_SENT, 'Invoice number sent to the CRM (shows there within 15 minutes).');
+  assert.equal(BD.logLine(vl()), 'The Master Job Log now has #3612 on all 3 rows. Invoice number sent to the CRM (shows there within 15 minutes).');
+  assert.equal(BD.logLine(vl({ sheetKeys: ['a'] })), 'The Master Job Log now has #3612 on its 1 row. Invoice number sent to the CRM (shows there within 15 minutes).');
+  assert.equal(BD.logLine(vl({ logWritten: false, logError: 'CRM: order 4417 not found' })), 'The log could not be updated (CRM: order 4417 not found) — retry from Billing.');
+  // A studio invoice never mentions the CRM.
+  assert.doesNotMatch(BD.logLine(sheetsInv({ kind: null, vanlab: null })), /CRM/);
+});
+
+test('retryOkText: Recent invoices Retry success names the CRM for a VanLab invoice only', () => {
+  assert.equal(BD.retryOkText({ number: 3612, kind: 'vanlab' }), 'The Master Job Log is updated for invoice 3612. Invoice number sent to the CRM (shows there within 15 minutes).');
+  assert.equal(BD.retryOkText({ number: 3612, kind: null }), 'The Master Job Log is updated for invoice 3612.');
+});
