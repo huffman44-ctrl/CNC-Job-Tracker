@@ -537,6 +537,33 @@ const Storage = (() => {
     await db.collection('jobs').doc(jobKey).set({ vanlabPrinted: { [kind]: firebase.firestore.FieldValue.delete() } }, { merge: true });
   }
 
+  /* ── Kit progress: jobs/{jobKey}.kitProgress = { orderNum, cutKit?, cutCrate?, buildCrate?, packKit?, packHardware? } (spec .scratch/kit-progress, ticket 02) ──
+     Same field-level set-merge as the print records: a tick writes ONE step plus orderNum, Undo deletes ONE step.
+     Never the whole map. cutKit is the auto copy for the CRM ({ at, by, auto: true }); the card never reads it. */
+  const KIT_STEPS = ['cutKit', 'cutCrate', 'buildCrate', 'packKit', 'packHardware'];
+
+  function checkKitStep(key) {
+    if (!KIT_STEPS.includes(key)) throw new Error('unknown kit step: ' + key);
+  }
+
+  async function setKitStep(jobKey, jobName, orderNum, key, record) {
+    checkKitStep(key);
+    if (!db) {
+      changeLocalJobDoc(jobKey, d => { d.jobName = jobName || ''; d.kitProgress = { ...d.kitProgress, orderNum, [key]: record }; });
+      return;
+    }
+    await db.collection('jobs').doc(jobKey).set({ jobName: jobName || '', kitProgress: { orderNum, [key]: record } }, { merge: true });
+  }
+
+  async function clearKitStep(jobKey, key) {
+    checkKitStep(key);
+    if (!db) {
+      changeLocalJobDoc(jobKey, d => { if (d.kitProgress) delete d.kitProgress[key]; });
+      return;
+    }
+    await db.collection('jobs').doc(jobKey).set({ kitProgress: { [key]: firebase.firestore.FieldValue.delete() } }, { merge: true });
+  }
+
   // Live view of one job doc while that job is open; cb(data or null). Returns the unsubscribe.
   function onJobDocChange(jobKey, cb) {
     if (!db) {
@@ -848,7 +875,7 @@ const Storage = (() => {
     }
   }
 
-  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, onJobDocChange, migrateFinishedFlag };
+  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, setKitStep, clearKitStep, onJobDocChange, migrateFinishedFlag };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Storage;

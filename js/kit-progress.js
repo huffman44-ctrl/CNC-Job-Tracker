@@ -5,6 +5,8 @@
  *                                          done = >=1 sheet and every sheet status 'complete'; at = latest completedAt as epoch ms
  *                                          (null if unreadable), by = that sheet's operator ('Someone' if blank)
  *   progressFrom(jobDoc)                   the four hand-ticked { at, by } records from jobDoc.kitProgress; malformed ones dropped
+ *   cutKitCopyAction(derived, stored)      the CRM copy of "Cut the kit": { action:'write', record:{at,by,auto:true} } | { action:'clear' } | null
+ *                                          (null = leave it; also null when done but at is unreadable — nothing honest to store)
  *   stepView(key, rec, cutState, now)      { key, title, done, auto, note, canUndo } for one row
  *   views(progress, cutState, now)         all five stepViews in order
  *   summary(views)                         { count, allDone }
@@ -51,6 +53,17 @@ const KitProgress = (() => {
     return out;
   }
 
+  function cutKitCopyAction(derived, stored) {
+    const d = derived || {};
+    const has = !!(stored && typeof stored === 'object');
+    if (d.done) {
+      if (!Number.isFinite(d.at)) return null;
+      if (has && stored.at === d.at && stored.by === d.by && stored.auto === true) return null;
+      return { action: 'write', record: { at: d.at, by: d.by, auto: true } };
+    }
+    return has ? { action: 'clear' } : null;
+  }
+
   function stepView(key, rec, cutState, now) {
     const step = STEPS.find(s => s.key === key);
     if (!step) throw new Error('unknown kit step: ' + key);
@@ -78,7 +91,7 @@ const KitProgress = (() => {
     return { count, allDone: count === STEPS.length };
   }
 
-  return { STEPS, cutKitState, progressFrom, stepView, views, summary };
+  return { STEPS, cutKitState, progressFrom, cutKitCopyAction, stepView, views, summary };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = KitProgress;

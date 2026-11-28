@@ -1,4 +1,4 @@
-// tools/browser-check-kit-progress.mjs — Kit progress card (spec .scratch/kit-progress, ticket 01),
+// tools/browser-check-kit-progress.mjs — Kit progress card (spec .scratch/kit-progress, tickets 01-02),
 // against a PASTE-mode copy (Firebase AND endpoint disabled), never the real config. Run from the repo root:
 //   node tools/browser-check-kit-progress.mjs [screenshotDir]
 // Prints PASS:/FAIL: lines and SUITE: PASS|FAIL; exits 1 on any FAIL or thrown error.
@@ -71,6 +71,9 @@ async function main() {
   })));
   const rowOf = async (page, key) => (await rows(page)).find(r => r.key === key);
 
+  // The job doc as the no-database store holds it (read through the real listener path).
+  const jobDoc = (page) => page.evaluate(() => { let d; const off = Storage.onJobDocChange(Keys.job(currentProject), x => { d = x; }); off(); return d; });
+
   // ── A plain job: no card ──
   let page = await fresh([sampleOther]);
   assert(await page.isHidden('#kit-card'), 'plain job (no order number): no Kit progress card');
@@ -97,6 +100,14 @@ async function main() {
   const t = await rowOf(page, 'buildCrate');
   assert(t.done && /^Someone, \d{1,2}:\d{2} (AM|PM)$/.test(t.note) && t.hasUndo, 'tick: "<who>, h:mm AM/PM" and an Undo button: ' + t.note);
   assert((await page.textContent('#kit-card-count')).trim() === '1 of 5 done', 'header counts 1 of 5 done');
+  const saved = await jobDoc(page);
+  assert(saved && saved.kitProgress && saved.kitProgress.orderNum === '1195' && saved.kitProgress.buildCrate && Number.isFinite(saved.kitProgress.buildCrate.at) && saved.kitProgress.buildCrate.by === 'Someone', 'tick saved through Storage on the job doc with orderNum, at, by: ' + JSON.stringify(saved && saved.kitProgress));
+  assert(!('cutKit' in saved.kitProgress), 'no cutKit copy while sheets are not all Complete');
+  await page.click('.kit-row-btn[data-step="cutCrate"]');
+  await page.click('.kit-undo[data-step="cutCrate"]');
+  assert(!('cutCrate' in (await jobDoc(page)).kitProgress) && 'buildCrate' in (await jobDoc(page)).kitProgress, 'Undo removes only that step from the job doc');
+  await page.evaluate(() => rerenderCurrent && rerenderCurrent());
+  assert((await rowOf(page, 'buildCrate')).done, 'tick survives a re-render');
   assert(await page.$eval('.kit-undo', b => b.getBoundingClientRect().height >= 48), 'Undo is at least 48px tall');
   const before = t.note;
   await page.click('.kit-row-btn[data-step="buildCrate"]');
@@ -107,6 +118,17 @@ async function main() {
   const u = await rowOf(page, 'buildCrate');
   assert(!u.done && u.note === 'Tap when done' && !u.hasUndo, 'Undo clears the tick');
   assert((await page.textContent('#kit-card-count')).trim() === '0 of 5 done', 'header back to 0 of 5');
+  assert(!('buildCrate' in (await jobDoc(page)).kitProgress), 'Undo cleared it from the job doc');
+  // a refused save shows a short error and no tick
+  await page.evaluate(() => { window.__realSet = Storage.setKitStep; Storage.setKitStep = () => Promise.reject(new Error('permission denied')); });
+  await page.click('.kit-row-btn[data-step="packKit"]');
+  await page.waitForTimeout(100);
+  assert(!(await rowOf(page, 'packKit')).done, 'failed save: the row is not ticked');
+  assert(await page.isVisible('#kit-card-error') && /permission denied/.test(await page.textContent('#kit-card-error')), 'failed save: short error shown');
+  await page.evaluate(() => { Storage.setKitStep = window.__realSet; });
+  await page.click('.kit-row-btn[data-step="packKit"]');
+  assert(await page.isHidden('#kit-card-error') && (await rowOf(page, 'packKit')).done, 'next tap clears the error and saves');
+  await page.click('.kit-undo[data-step="packKit"]');
 
   // Cut the kit ticks itself: complete both sheets through the real buttons
   async function markFirstSheetComplete() {
@@ -124,6 +146,9 @@ async function main() {
   const ck = await rowOf(page, 'cutKit');
   assert(ck.done && /^All 2 sheets Complete · last one .+, \d{1,2}:\d{2} (AM|PM)$/.test(ck.note) && !ck.isButton && !ck.hasUndo, 'last sheet Complete ticks "Cut the kit" live: ' + ck.note);
   assert((await page.textContent('#kit-card-count')).trim() === '1 of 5 done', 'header counts the derived step');
+  const copy = (await jobDoc(page)).kitProgress.cutKit;
+  assert(copy && copy.auto === true && Number.isFinite(copy.at) && typeof copy.by === 'string' && copy.by.length > 0, 'cutKit copy written to the job doc when the last sheet is Complete: ' + JSON.stringify(copy));
+  assert(JSON.stringify((await rowOf(page, 'cutKit')).note).includes(copy.by), 'card still shows the derived state');
 
   // all five -> green line
   assert(await page.isHidden('#kit-card-ready'), 'no ready line until all five are done');
@@ -141,6 +166,7 @@ async function main() {
   await page.waitForTimeout(150);
   const back = await rowOf(page, 'cutKit');
   assert(!back.done && back.note === '1 of 2 sheets Complete', 'clearing a sheet un-ticks "Cut the kit": ' + back.note);
+  assert(!('cutKit' in (await jobDoc(page)).kitProgress), 'cutKit copy removed from the job doc when a sheet moves back');
 
   // desktop screenshot (with a couple of ticks so both looks show)
   await page.setViewportSize({ width: 1100, height: 900 });
@@ -169,6 +195,7 @@ async function main() {
   await page.click('.project-card');
   await page.waitForSelector('#content-screen:not([hidden])');
   assert(await page.isVisible('#kit-card'), 'card back when the VanLab job opens again');
+  assert((await rowOf(page, 'cutCrate')).done && (await rowOf(page, 'buildCrate')).done && !(await rowOf(page, 'packKit')).done && (await page.textContent('#kit-card-count')).trim() === '2 of 5 done', 'reopened job: saved ticks come back from the job doc (2 of 5)');
   await page.close();
 
   await browser.close();

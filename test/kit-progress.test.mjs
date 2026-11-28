@@ -149,3 +149,33 @@ test('views: all five in order, and summary counts them', () => {
   assert.deepEqual(KitProgress.summary(all), { count: 5, allDone: true });
   assert.deepEqual(KitProgress.summary(KitProgress.views({}, cutNot, NOW)), { count: 0, allDone: false });
 });
+
+test('cutKitCopyAction: done with no stored copy writes one (auto: true)', () => {
+  const d = { done: true, cut: 2, total: 2, at: 1000, by: 'Collin' };
+  assert.deepEqual(KitProgress.cutKitCopyAction(d, undefined), { action: 'write', record: { at: 1000, by: 'Collin', auto: true } });
+});
+
+test('cutKitCopyAction: same inputs, same value — a matching copy is left alone (no write loop)', () => {
+  const d = { done: true, cut: 2, total: 2, at: 1000, by: 'Collin' };
+  assert.equal(KitProgress.cutKitCopyAction(d, { at: 1000, by: 'Collin', auto: true }), null);
+});
+
+test('cutKitCopyAction: a copy that differs in at, by or auto is rewritten', () => {
+  const d = { done: true, cut: 2, total: 2, at: 1000, by: 'Collin' };
+  assert.equal(KitProgress.cutKitCopyAction(d, { at: 999, by: 'Collin', auto: true }).action, 'write');
+  assert.equal(KitProgress.cutKitCopyAction(d, { at: 1000, by: 'Eva', auto: true }).action, 'write');
+  assert.equal(KitProgress.cutKitCopyAction(d, { at: 1000, by: 'Collin' }).action, 'write');
+});
+
+test('cutKitCopyAction: not done clears an existing copy, does nothing without one', () => {
+  const n = { done: false, cut: 1, total: 2, at: null, by: null };
+  assert.deepEqual(KitProgress.cutKitCopyAction(n, { at: 1000, by: 'Collin', auto: true }), { action: 'clear' });
+  assert.equal(KitProgress.cutKitCopyAction(n, undefined), null);
+  assert.equal(KitProgress.cutKitCopyAction(n, null), null);
+});
+
+test('cutKitCopyAction: done but time unreadable (at null) writes nothing', () => {
+  const d = { done: true, cut: 1, total: 1, at: null, by: 'Someone' };
+  assert.equal(KitProgress.cutKitCopyAction(d, undefined), null);
+  assert.equal(KitProgress.cutKitCopyAction(d, { at: 5, by: 'Collin', auto: true }), null);
+});

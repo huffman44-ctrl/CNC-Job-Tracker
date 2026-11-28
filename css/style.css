@@ -1910,6 +1910,8 @@ body {
   border: 1.5px solid var(--gray-300); border-radius: var(--radius);
 }
 .kit-undo:hover { border-color: var(--orange); }
+.kit-card-error { margin-top: 10px; font-weight: 700; color: #b3261e; }
+[data-theme="dark"] .kit-card-error { color: #ff8a80; }
 .kit-card-ready { margin-top: 10px; font-weight: 700; color: var(--green); }
 .kit-card-foot { margin-top: 8px; font-size: 0.78rem; color: var(--gray-500); }
 @media (max-width: 600px) {

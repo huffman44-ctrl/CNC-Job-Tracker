@@ -1934,6 +1934,10 @@ const vanlabItems = {
   crate:    { btn: vanlabCrateBtn,   note: document.getElementById('vanlab-crate-note') },
 };
 let vanlabPrinted = {};          // the open job's records: VanlabBar.printedFrom(its jobs/ doc)
+let kitHand = {};                // the open job's hand ticks: KitProgress.progressFrom(its jobs/ doc)
+let kitStored = null;            // the stored kitProgress map as last seen (cutKit copy check); null until the first snapshot
+let kitOrderNum = null;          // order number the print bar detected for the open job
+let kitCopySent = '';            // last cutKit copy write/clear sent, so one change is never sent twice while its snapshot is in flight
 let vanlabStickerCount = 0;      // for the stickers button title
 let vanlabAuto = false;          // the bar showed by itself (a VanLab job) — only that bar collapses
 let vanlabExpanded = false;      // Show pressed on the folded bar; kept until the job is closed
@@ -2023,7 +2027,10 @@ function vanlabWatch(jobName) {
   vanlabUnwatch = Storage.onJobDocChange(Keys.job(jobName), doc => {
     if (vanlabWatchedJob !== jobName) return;
     vanlabPrinted = VanlabBar.printedFrom(doc);
+    kitHand = KitProgress.progressFrom(doc);
+    kitStored = (doc && doc.kitProgress && typeof doc.kitProgress === 'object') ? doc.kitProgress : {};
     vanlabRenderPrinted();
+    renderKitCard();
   });
 }
 
@@ -2032,6 +2039,9 @@ function vanlabUnwatchJob() {
   vanlabUnwatch = null;
   vanlabWatchedJob = null;
   vanlabPrinted = {};
+  kitHand = {};
+  kitStored = null;
+  kitCopySent = '';
 }
 
 // A print counts once the PDF opened. jobName is the job the print started on, so a job switch
@@ -2056,14 +2066,15 @@ function vanlabUndoPrinted(kind) {
 }
 
 // ── Kit progress card (spec .scratch/kit-progress, ticket 01) ──
-// Shown under the print bar only when the bar showed by itself (vanlabAuto). Ticket 01 keeps hand ticks
-// in this tab only (kitTicks, keyed by job name); ticket 02 saves them to the job doc. "Cut the kit"
-// is derived from the sheets' completions on every paint, so renderAllSheets keeps it live.
+// Shown under the print bar only when the bar showed by itself (vanlabAuto). Hand ticks live on the job doc
+// (jobs/{jobKey}.kitProgress, ticket 02) and come back through the same vanlabWatch snapshot as the print records,
+// so a tick shows only once it is saved (Firestore echoes a pending write at once and rolls it back if refused).
+// "Cut the kit" is derived from the sheets' completions on every paint; its stored copy is for the CRM only.
 const kitCard      = document.getElementById('kit-card');
 const kitCardList  = document.getElementById('kit-card-list');
 const kitCardCount = document.getElementById('kit-card-count');
 const kitCardReady = document.getElementById('kit-card-ready');
-const kitTicks = {};
+const kitCardError = document.getElementById('kit-card-error');
 const KIT_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
 function renderKitCard(displaySheets) {
@@ -2074,7 +2085,7 @@ function renderKitCard(displaySheets) {
   const comps = {};
   for (const s of sheets) comps[s.fileKey] = Storage.get(s.fileKey, 'sheet');
   const cut = KitProgress.cutKitState(sheets, comps);
-  const views = KitProgress.views(kitTicks[currentProject] || {}, cut, Date.now());
+  const views = KitProgress.views(kitHand, cut, Date.now());
   const sum = KitProgress.summary(views);
   kitCardCount.textContent = `${sum.count} of ${views.length} done`;
   kitCardReady.hidden = !sum.allDone;
@@ -2087,22 +2098,57 @@ function renderKitCard(displaySheets) {
     const undo = v.canUndo ? `<button type="button" class="kit-undo" data-step="${v.key}">Undo</button>` : '';
     return `<div class="kit-row${v.done ? ' kit-row--done' : ''}" data-step="${v.key}"><button type="button" class="kit-row-btn" data-step="${v.key}">${box}${text}</button>${undo}</div>`;
   }).join('');
+  kitSyncCutKitCopy(cut, sheets.length);
+}
+
+function kitShowError(text) {
+  kitCardError.textContent = text || '';
+  kitCardError.hidden = !text;
+}
+
+// The stored cutKit copy follows the derived state (only the CRM reads it). Acts only after the job doc has
+// been seen, only with sheets on the board, and only on a real difference; kitCopySent stops a repaint
+// from sending the same change again before its snapshot arrives. No readable completion time = no copy.
+function kitSyncCutKitCopy(cut, sheetCount) {
+  if (kitStored === null || !sheetCount || !currentProject || !kitOrderNum) return;
+  const act = KitProgress.cutKitCopyAction(cut, kitStored.cutKit);
+  if (!act) { kitCopySent = ''; return; }
+  const sig = JSON.stringify([currentProject, act]);
+  if (sig === kitCopySent) return;
+  kitCopySent = sig;
+  const jobName = currentProject, jobKey = Keys.job(jobName);
+  const p = act.action === 'write'
+    ? Storage.setKitStep(jobKey, jobName, kitOrderNum, 'cutKit', act.record)
+    : Storage.clearKitStep(jobKey, 'cutKit');
+  p.catch(err => {
+    console.warn('Kit progress copy failed:', err);
+    kitCopySent = '';   // allow a retry on the next change
+  });
 }
 
 kitCardList.addEventListener('click', e => {
   if (!currentProject) return;
   const undo = e.target.closest('.kit-undo');
+  const row = undo ? null : e.target.closest('.kit-row-btn');
+  if (!undo && !row) return;
+  // Capture the job, its name and its order number now: a job switch mid-save must not land on another job.
+  const jobName = currentProject, jobKey = Keys.job(jobName), orderNum = kitOrderNum;
+  if (!orderNum) return;
+  kitShowError('');
   if (undo) {
-    if (kitTicks[currentProject]) delete kitTicks[currentProject][undo.dataset.step];
-    renderKitCard();
+    Storage.clearKitStep(jobKey, undo.dataset.step).catch(err => {
+      console.warn('Kit progress undo failed:', err);
+      if (jobName === currentProject) kitShowError(`Couldn't undo — ${err.message}`);
+    });
     return;
   }
-  const row = e.target.closest('.kit-row-btn');
-  if (!row) return;
-  const ticks = kitTicks[currentProject] || (kitTicks[currentProject] = {});
-  if (ticks[row.dataset.step]) return;   // an already-ticked row does nothing; Undo is the only way back
-  ticks[row.dataset.step] = VanlabBar.record(pqDisplayName(pqCurrentEmail()), Date.now());
-  renderKitCard();
+  const step = row.dataset.step;
+  if (kitHand[step]) return;   // an already-ticked row does nothing; Undo is the only way back
+  const rec = VanlabBar.record(pqDisplayName(pqCurrentEmail()), Date.now());
+  Storage.setKitStep(jobKey, jobName, orderNum, step, rec).catch(err => {
+    console.warn('Kit progress tick failed:', err);
+    if (jobName === currentProject) kitShowError(`Couldn't save that tick — ${err.message}`);
+  });
 });
 
 // The bar belongs to one job (and its order number): showContentScreen calls this on every paint,
@@ -2112,6 +2158,8 @@ kitCardList.addEventListener('click', e => {
 let vanlabJobKey = null;
 function vanlabForgetJob() {
   vanlabJobKey = null;
+  kitOrderNum = null;
+  kitShowError('');
   vanlabPanel.hidden = true;
   kitCard.hidden = true;
   vanlabEpoch++;
@@ -2128,6 +2176,8 @@ function vanlabSyncJob(displaySheets) {
   vanlabPanel.hidden = !bar.auto;
   vanlabEpoch++;
   vanlabAuto = bar.auto;
+  kitOrderNum = bar.auto ? bar.orderNum : null;
+  kitShowError('');
   vanlabExpanded = false;
   if (bar.auto) { vanlabWatch(currentProject); vanlabLoad(); }
   else vanlabUnwatchJob();
