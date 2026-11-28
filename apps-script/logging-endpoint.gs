@@ -657,9 +657,12 @@ const VL_CRATE_HEADER    = 'Shipping Crate RQD?';
 const VL_INVOICE_HEADER  = 'GB Invoice #';
 // orderFields_ reads columns B, E, F by POSITION. These are the row-4 headers those positions must
 // carry; if a column is inserted the guard in vlReadOrderRows_ refuses instead of returning wrong data.
-const VL_ORDERNUM_HEADER = 'VanLab Order Number';
-const VL_VAN_HEADER      = 'Customer Van';
-const VL_ASSEMBLY_HEADER = 'Kit Level/Assembly Number (Link)';
+// The first name of each list is what the Sticker Feed's row 4 really says (typed once when the feed
+// was made: "Order #", "Van", "Kit"); the second is the real Order Log's name for the same column,
+// accepted so retyping the feed's headers to match the Order Log never breaks billing.
+const VL_ORDERNUM_HEADERS = ['Order #', 'VanLab Order Number'];
+const VL_VAN_HEADERS      = ['Van', 'Customer Van'];
+const VL_ASSEMBLY_HEADERS = ['Kit', 'Kit Level/Assembly Number (Link)'];
 
 // Placeholder check, then sign-in, then owner. Returns null when the caller may proceed.
 function vlGate_(body, sheetId) {
@@ -809,10 +812,12 @@ function vlReadOrderRows_(wanted) {
   if (age == null || age > FEED_STALE_MS || age < -VL_FUTURE_SLACK_MS) return { error: VL_STALE_ERROR };
   const header = values[ORDER_LOG_HEADER_ROW - 1];
   if (!header) return { error: 'The CRM copy has no header row' };
-  const positional = [[1, 'B', VL_ORDERNUM_HEADER], [4, 'E', VL_VAN_HEADER], [5, 'F', VL_ASSEMBLY_HEADER]];
+  const positional = [[1, 'B', VL_ORDERNUM_HEADERS], [4, 'E', VL_VAN_HEADERS], [5, 'F', VL_ASSEMBLY_HEADERS]];
   for (let p = 0; p < positional.length; p++) {
-    if (vlNorm_(header[positional[p][0]]) !== vlNorm_(positional[p][2])) {
-      return { error: 'CRM copy column ' + positional[p][1] + ' is not "' + positional[p][2] + '" — the columns have moved' };
+    const have = vlNorm_(header[positional[p][0]]);
+    const names = positional[p][2];
+    if (!names.some(function (n) { return vlNorm_(n) === have; })) {
+      return { error: 'CRM copy column ' + positional[p][1] + ' is not "' + names[0] + '" — the columns have moved' };
     }
   }
   const cols = {};

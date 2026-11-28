@@ -492,7 +492,7 @@ test('header guard: an inserted column (email in E) is refused and never returne
   for (const [name, extra] of [['vanlabOrder', {}], ['vanlabSetInvoice', { invoiceNumber: 3627 }]]) {
     const g = load({ grid });
     const r = plain(g[name]({ idToken: 'T', orderNum: '1213', ...extra }));
-    assert.deepEqual(r, { ok: false, error: 'CRM copy column E is not "Customer Van" — the columns have moved' });
+    assert.deepEqual(r, { ok: false, error: 'CRM copy column E is not "Van" — the columns have moved' });
     assert.ok(!JSON.stringify(r).includes('jane@example.test'));
     assert.ok(!JSON.stringify(r).includes('Customer Email'));
     assert.equal(g._writes.length, 0);
@@ -500,10 +500,50 @@ test('header guard: an inserted column (email in E) is refused and never returne
 });
 
 test('header guard names the letter and expected header for B and F', () => {
-  const b = orderLogGrid(); b[3][1] = 'Order #';
-  assert.equal(load({ grid: b }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).error, 'CRM copy column B is not "VanLab Order Number" — the columns have moved');
+  const b = orderLogGrid(); b[3][1] = 'Customer';
+  assert.equal(load({ grid: b }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).error, 'CRM copy column B is not "Order #" — the columns have moved');
   const f = orderLogGrid(); f[3][5] = 'Assembly';
-  assert.equal(load({ grid: f }).vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 5 }).error, 'CRM copy column F is not "Kit Level/Assembly Number (Link)" — the columns have moved');
+  assert.equal(load({ grid: f }).vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 5 }).error, 'CRM copy column F is not "Kit" — the columns have moved');
+});
+
+// ---------- final review: the feed's REAL layout, exactly as Entity Store writes it ----------
+// Row 4 of the live Sticker Feed says "Order #", "Customer", "Van", "Kit" (typed once at the feed's go-live);
+// Entity Store adds K4 / O4 / U4 and writes every cell as text: digits, "30: <label>", collect, Yes, "3650".
+function realFeedGrid() {
+  const wide = cells => { const r = new Array(21).fill(''); Object.entries(cells).forEach(([i, v]) => { r[i] = v; }); return r; };
+  return [
+    wide({ 0: new Date().toISOString() }), wide({}), wide({}),
+    wide({ 1: 'Order #', 2: 'Customer', 4: 'Van', 5: 'Kit', 10: DELIVERY_H, 14: CRATE_H, 20: INVOICE_H }),
+    wide({ 1: '9901', 2: 'Jane Sample', 4: '30: Mercedes Sprinter 170', 5: '30-01', 10: 'collect', 14: 'Yes' }),
+    wide({ 1: '9902', 2: 'Fake Name', 4: '13: Ford Transit 148', 5: '13J-01', 10: 'install', 14: 'No', 20: '3650' }),
+  ];
+}
+
+test('the live feed header row (Order # / Van / Kit) is accepted: vanlabOrder reads K, O, U', () => {
+  const g = load({ grid: realFeedGrid() });
+  assert.deepEqual(plain(g.vanlabOrder({ idToken: 'T', orderNum: '9901' })), { ok: true, order: {
+    orderNum: '9901', vanKey: '30', vanRaw: '30: Mercedes Sprinter 170', assembly: '30-01', delivery: 'pickup', crateRequired: true, gbInvoice: null,
+  } });
+  assert.deepEqual(plain(g.vanlabOrder({ idToken: 'T', orderNum: 'VL-09902' })).order, {
+    orderNum: '9902', vanKey: '13', vanRaw: '13: Ford Transit 148', assembly: '13J-01', delivery: 'install', crateRequired: false, gbInvoice: '3650',
+  });
+});
+
+test('the live feed header row is accepted: vanlabSetInvoice queues the row', () => {
+  const g = load({ grid: realFeedGrid() });
+  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '9901', invoiceNumber: 3651 })), { ok: true, written: true });
+  const rows = g._tabs.FEED1.Invoiced._grid;
+  assert.deepEqual(plain(rows[0]), ['Time', 'Order', 'Invoice']);
+  assert.deepEqual(plain(rows[1].slice(1)), ['9901', 3651]);
+  // the order the CRM already shows on 3650: the same number is a no-op, another is refused
+  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '9902', invoiceNumber: 3650 })), { ok: true, written: false });
+  assert.equal(g.vanlabSetInvoice({ idToken: 'T', orderNum: '9902', invoiceNumber: 3652 }).error, 'The CRM already shows invoice 3650 for this order');
+});
+
+test('header guard on the live feed layout: a moved column is still refused', () => {
+  const grid = realFeedGrid();
+  grid[3][4] = 'Customer'; grid[3][2] = 'Van';
+  assert.equal(load({ grid }).vanlabOrder({ idToken: 'T', orderNum: '9901' }).error, 'CRM copy column E is not "Van" — the columns have moved');
 });
 
 test('header guard tolerates spacing and case in the headers', () => {
