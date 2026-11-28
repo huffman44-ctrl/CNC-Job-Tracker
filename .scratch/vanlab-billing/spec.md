@@ -37,9 +37,9 @@ Golden Boys cuts VanLab's kits and bills VanLab through QuickBooks (customer **V
 "Kit process and costs" (id: only in the live script and the vault, never in this public repo), tab **Tracker prices**:
 - B4 Cutting, per sheet ($125) · B5 Crate plywood, per sheet ($65) · B6 Crate plywood sheets per crate (3.5).
 - B7 Re-CAM, per hour ($100) — added 11/28 at approval.
-- Header row 8; one row per Order Log van number from row 9: A van number (text) · B van name · C priced as (Sheet1 column, dropdown) · D Sheet1 column number · E hardware (Sheet1 row 26) · F labor, ship or pickup (Sheet1 row 37) · G crate build and truck loading (Sheet1 rows 32 + 33) · H labor, install (F − G) · I crate sheets.
+- Header row 8; one row per Order Log van number from row 9: A van number (text) · B van name · C priced as (a Kit costs kit name, dropdown; the header text stays exactly "Priced as (Sheet1 column)" because the Apps Script reads it) · D Kit costs column number · E hardware · F labor, ship or pickup · G crate build and truck loading · H labor, install · I crate sheets. Since 2026-11-28, E–H are looked up in the **Kit costs** tab by row label ("Hardware total", "Labor, ship or pickup", "Crate build and truck loading", "Labor, install"); Sheet1 and Sheet2 are hidden and no longer feed billing.
 - Exact sheet values are billed, not the rounded numbers on old invoices (Transit hardware $352.05, not $354).
-- A van with a blank C, a blank E, or a blank F/H is **not priced**: its row says so and won't bill ("Van 37 has no labor in your cost sheet"). Today: vans 34, 39, 40, 42, 44 have no column; Chevy 155 (van 37) and SUV have no labor.
+- A van with a blank C, a blank E, or a blank F/H is **not priced**: its row says so and won't bill ("Van 37 has no labor in your cost sheet"). Today (11/28): vans 40, 44 and the SUV are blank; Chevy 155 (van 37) and Transit Connect (van 42) have hardware but no labor.
 
 ### How the tracker reads it (live)
 
@@ -106,8 +106,6 @@ Check figures (tests): order 1213 (Sprinter 170, 15 kit sheets, ship) = 1,875 + 
 
 - **ProMaster panel kits priced from the cost sheet** — Travis 11/28: "in the future, yes. Don't forget about it." For now they are typed with Add a line. Keep this in the backlog ticket list.
 - A "usually N kit sheets" check beside the kit count (needs a column in the tab).
-- Sheet2's newer part prices (Travis: "changes later").
-- Rows to check in the tab: the yellow guesses, and van 29 — invoice 3624 (order 1211, van 29) used ProNW's hardware price ($400.28) and $300 labor, but the tab prices van 29 from "Pro 159 EW" ($400.43, $350).
 - The hand-off mentioned "Chevy $100" for the crate cut; the tab has 3 crate sheets for every van. Change column I if a van differs.
 
 ## Testing Decisions
