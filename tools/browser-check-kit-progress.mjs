@@ -242,13 +242,26 @@ async function main() {
   assert(await page.isVisible('#content-screen') && await page.evaluate(() => viewingKit), 'kits: the owners-only gate does not throw an operator out of a kit');
   await page.click('.kit-row-btn[data-step="packHardware"]');
   assert((await rowOf(page, 'packHardware')).done, 'kits: a tick in the kit view saves');
-  assert(!('cutKit' in (await jobDoc(page)).kitProgress), 'kits: the kit view never writes the cutKit copy');
+  assert(!('cutKit' in (await jobDoc(page)).kitProgress), 'kits: no cutKit copy while the kit\'s sheets are not all Complete');
   await page.click('#back-to-projects-btn');
   await page.waitForSelector('#projects-screen:not([hidden])');
   assert(await page.evaluate(() => !viewingKit && !viewingFinished), 'kits: Back clears the kit view');
   assert((await page.textContent('#kits-btn')).trim() === 'Kits to pack (1)', 'kits: four hand steps but no cutKit copy yet, still listed');
-  // the cutKit copy the board would have written when the last sheet was cut: the job leaves the list
-  await page.evaluate(() => { const kd = kitJobDocs[0]; return Storage.setKitStep(kd.id, kd.jobName, '1195', 'cutKit', { at: Date.now(), by: 'Collin', auto: true }); });
+  // The sheets were cut but the copy never got written before export (old cached app, failed write):
+  // reopening the kit writes the missing copy, so the kit can leave the list.
+  await page.evaluate(async () => {
+    const list = await Storage.loadJobSheets(kitJobDocs[0].jobName);
+    for (const s of list) await Storage.set(s.fileKey, 'sheet', { status: 'complete', completedAt: new Date().toISOString(), operator: 'Collin', notes: '' });
+  });
+  await page.click('#kits-btn');
+  await page.click('.kits-row');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  await page.waitForTimeout(100);
+  const viewCopy = (await jobDoc(page)).kitProgress.cutKit;
+  assert(viewCopy && viewCopy.auto === true && viewCopy.by === 'Collin', 'kits: the kit view writes a missing cutKit copy once every sheet is Complete');
+  assert((await page.textContent('#kit-card-count')).trim() === '5 of 5 done', 'kits: the card reads 5 of 5');
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
   await page.waitForTimeout(100);
   assert(await page.isHidden('#kits-btn') && await page.isHidden('#kits-panel'), 'kits: at 5 of 5 the job leaves the list and the button hides');
   await page.close();

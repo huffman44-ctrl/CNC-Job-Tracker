@@ -2115,14 +2115,17 @@ function kitShowError(text) {
 // been seen, only with sheets on the board (never from the finished-jobs view), and only when THIS browser's
 // derived state changes (or once after the job opens). A remote change to the stored copy alone never
 // triggers a write, so two devices that see different sheets can't overwrite each other in a loop.
-// No readable completion time = no copy.
+// No readable completion time = no copy. The kit view (an exported job opened from Kits to pack) holds the
+// job's full sheet list, so it may WRITE a missing copy (else the kit could never leave the list), never clear one.
 function kitSyncCutKitCopy(cut, sheetCount) {
-  if (kitStored === null || !sheetCount || !currentProject || !kitOrderNum || viewingFinished) return;
+  if (kitStored === null || !sheetCount || !currentProject || !kitOrderNum) return;
+  if (viewingFinished && !viewingKit) return;
   const derived = JSON.stringify([currentProject, !!cut.done, cut.at, cut.by]);
   if (derived === kitCopyFor) return;
   kitCopyFor = derived;
   const act = KitProgress.cutKitCopyAction(cut, kitStored.cutKit);
   if (!act) return;
+  if (viewingKit && act.action !== 'write') return;
   const jobName = currentProject, jobKey = Keys.job(jobName);
   const p = act.action === 'write'
     ? Storage.setKitStep(jobKey, jobName, kitOrderNum, 'cutKit', act.record)
@@ -2737,7 +2740,8 @@ async function openKitJob(jobName) {
   if (!sheets.some(s => Keys.jobOf(s) === jobName)) {
     kitsSetStatus('Opening…');
     list = await Storage.loadJobSheets(jobName);
-    if (token !== kitOpenToken) return;
+    // A newer pick, or Collin went somewhere else while it loaded: don't yank him into this kit.
+    if (token !== kitOpenToken || projectsScreen.hidden) return;
     if (!list.length) { kitsSetStatus("Couldn't load that job's sheets — try again."); return; }
     kitsSetStatus('');
   }
@@ -2745,6 +2749,7 @@ async function openKitJob(jobName) {
   cardReturn = null; setCardBackLabel();
   resetFinishedView();
   if (list) { finishedSheets = list; viewingFinished = true; viewingKit = true; }
+  else { newJobs.opened(jobName); renderNewJobBanner(); }   // same as opening it from its board card
   currentProject = jobName;
   kitsPanel.hidden = true;
   vanlabForgetJob();
