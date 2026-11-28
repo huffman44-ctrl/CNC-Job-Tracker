@@ -1,6 +1,6 @@
 # 01 — The Kit progress card (no database writes)
 
-Status: ready-for-agent
+Status: done (2026-11-28, branch claude/kit-progress 2121db7 + 7ef27b4; not merged, not pushed)
 
 Spec: `.scratch/kit-progress/spec.md` · Mock-up: https://claude.ai/artifact/W7PR5B2KaQywuynWJ6XBkR (KitCard + Main + Phone artboards)
 
@@ -22,3 +22,7 @@ Spec: `.scratch/kit-progress/spec.md` · Mock-up: https://claude.ai/artifact/W7P
 - A browser check in a PASTE copy (extend `tools/browser-check-phase1.mjs` or a new `tools/browser-check-kit-progress.mjs`): card shows on a VanLab job and not on a plain job; tick → "Collin, …" + Undo; Undo clears; last sheet Complete ticks "Cut the kit"; 390 px wide has no sideways scroll.
 - `?v=` cache bump on changed files. Fake names only.
 - **Stop here and report to Travis** (screenshot of the card on a PASTE copy) before ticket 02.
+
+## Comments
+
+2026-11-28 — Built by a Sonnet subagent, reviewed by a fresh Opus subagent (no must-fix). Review nits fixed in 7ef27b4: old no-status completion records count as cut (matches `isCompleted`), null `completedAt` skipped, `renderKitCard` wrapped in try/catch. Left for later: keyboard focus drops after a tick (list is re-rendered) and ticked rows have no `aria-disabled`; browser check doesn't open two VanLab jobs in one tab. In a PASTE copy a tick reads "Someone, …" (no sign-in); live it reads Collin/Travis. The footer "Shows in the CRM order within 15 minutes" isn't true until tickets 02 + 04. `node --test` 895/895; kit-progress and phase1 browser checks SUITE: PASS.
