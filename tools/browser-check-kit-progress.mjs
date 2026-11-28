@@ -198,6 +198,61 @@ async function main() {
   assert((await rowOf(page, 'cutCrate')).done && (await rowOf(page, 'buildCrate')).done && !(await rowOf(page, 'packKit')).done && (await page.textContent('#kit-card-count')).trim() === '2 of 5 done', 'reopened job: saved ticks come back from the job doc (2 of 5)');
   await page.close();
 
+  // ── Kits to pack (ticket 03): reach a kit after its job is exported. No Features stub = an operator (Collin) ──
+  page = await fresh([sample, sample2]);
+  assert(await page.evaluate(() => !Features.on('jobCard')), 'kits: signed-in as an operator (the owners-only switch is off)');
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.isHidden('#kits-btn'), 'kits: no kit ticks yet, so no "Kits to pack" button');
+  await page.click('.project-card');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  for (const k of ['cutCrate', 'buildCrate', 'packKit']) await page.click(`.kit-row-btn[data-step="${k}"]`);
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.isVisible('#kits-btn') && (await page.textContent('#kits-btn')).trim() === 'Kits to pack (1)', 'kits: 3 of 5 on the board shows "Kits to pack (1)"');
+  // export the job: it leaves the board but stays on the list
+  await page.click('.project-card');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  const dl = page.waitForEvent('download');
+  await page.click('#export-btn');
+  await page.waitForSelector('#customer-picker-overlay:not(.hidden)');
+  await page.selectOption('#customer-picker-select', '__other__');
+  await page.fill('#customer-picker-other', 'Fake Kit Customer');
+  await page.click('#customer-picker-confirm');
+  await dl;
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.evaluate(() => sheets.length === 0), 'kits: the exported job left the board');
+  assert(await page.isVisible('#kits-btn') && (await page.textContent('#kits-btn')).trim() === 'Kits to pack (1)', 'kits: the exported job is still listed');
+  await page.click('#kits-btn');
+  const kitRows = await page.$$eval('#kits-list .kits-row', rs => rs.map(r => r.textContent.trim()));
+  assert(kitRows.length === 1 && /^Order 1195 · .+3 of 5$/.test(kitRows[0]), 'kits: one row, "Order 1195 · <job> 3 of 5": ' + kitRows[0]);
+  assert(await page.$eval('.kits-row', r => r.getBoundingClientRect().height >= 56), 'kits: row is a big tap target');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= 390 && [...document.querySelectorAll('.kits-row')].every(e => e.getBoundingClientRect().right <= 390)), 'kits: 390px wide, the list fits');
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'kits-to-pack-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 900 });
+  // open it as an operator
+  await page.click('.kits-row');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  assert(await page.isVisible('#kit-card') && await page.isVisible('#vanlab-panel'), 'kits: opened from the list, the print bar and Kit progress card show');
+  assert((await page.textContent('#kit-card-count')).trim() === '3 of 5 done', 'kits: the three saved ticks come back (3 of 5)');
+  assert(await page.evaluate(() => viewingFinished && viewingKit && getDisplaySheets().length === 2), 'kits: read-only kit view with the job\'s two sheets');
+  assert(await page.isHidden('#export-btn'), 'kits: Export is hidden in the kit view (finished sheets stay read-only)');
+  await page.evaluate(() => applyFeatureNav());
+  assert(await page.isVisible('#content-screen') && await page.evaluate(() => viewingKit), 'kits: the owners-only gate does not throw an operator out of a kit');
+  await page.click('.kit-row-btn[data-step="packHardware"]');
+  assert((await rowOf(page, 'packHardware')).done, 'kits: a tick in the kit view saves');
+  assert(!('cutKit' in (await jobDoc(page)).kitProgress), 'kits: the kit view never writes the cutKit copy');
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.evaluate(() => !viewingKit && !viewingFinished), 'kits: Back clears the kit view');
+  assert((await page.textContent('#kits-btn')).trim() === 'Kits to pack (1)', 'kits: four hand steps but no cutKit copy yet, still listed');
+  // the cutKit copy the board would have written when the last sheet was cut: the job leaves the list
+  await page.evaluate(() => { const kd = kitJobDocs[0]; return Storage.setKitStep(kd.id, kd.jobName, '1195', 'cutKit', { at: Date.now(), by: 'Collin', auto: true }); });
+  await page.waitForTimeout(100);
+  assert(await page.isHidden('#kits-btn') && await page.isHidden('#kits-panel'), 'kits: at 5 of 5 the job leaves the list and the button hides');
+  await page.close();
+
   await browser.close();
 }
 

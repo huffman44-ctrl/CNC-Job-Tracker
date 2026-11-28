@@ -8,7 +8,7 @@
  * Hooks: db._hooks.beforeCommit (async, runs ONCE, between fn and commit — land a "concurrent"
  * write there), db._hooks.failWrites(col, id) -> true makes that write reject with
  * { code: 'permission-denied' }; returning an Error rejects with that Error instead. db._data = { col: { id: { data } } }; db._seed(col, id, doc).
- * { merge: true } is shallow.
+ * { merge: true } is shallow. where() supports == and > (field may be a dotted path).
  */
 function makeDb() {
   const data = {};
@@ -62,12 +62,12 @@ function makeDb() {
 
   function query(col, spec) {
     const q = {
-      where(f, op, v) { if (op !== '==') throw new Error('fake: only == supported'); return query(col, { ...spec, filters: [...spec.filters, [f, v]] }); },
+      where(f, op, v) { if (op !== '==' && op !== '>') throw new Error('fake: only == and > supported'); return query(col, { ...spec, filters: [...spec.filters, [f, v, op]] }); },
       orderBy(f, dir) { return query(col, { ...spec, order: [f, dir || 'asc'] }); },
       limit(n) { return query(col, { ...spec, lim: n }); },
       _snap() {
         let rows = Object.entries(data[col] || {}).map(([id, e]) => ({ id, d: e.data }));
-        spec.filters.forEach(([f, v]) => { rows = rows.filter(r => r.d[f] === v); });
+        spec.filters.forEach(([f, v, op]) => { rows = rows.filter(r => { const x = f.split('.').reduce((o, k) => (o == null ? undefined : o[k]), r.d); return op === '>' ? (x !== undefined && x > v) : x === v; }); });
         if (spec.order) {
           const [f, dir] = spec.order;
           rows = rows.filter(r => r.d[f] !== undefined).sort((a, b) => (a.d[f] < b.d[f] ? -1 : a.d[f] > b.d[f] ? 1 : 0) * (dir === 'desc' ? -1 : 1));

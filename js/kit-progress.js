@@ -10,6 +10,8 @@
  *   stepView(key, rec, cutState, now)      { key, title, done, auto, note, canUndo } for one row
  *   views(progress, cutState, now)         all five stepViews in order
  *   summary(views)                         { count, allDone }
+ *   kitsToPack(jobDocs)                    [{ jobKey, jobName, orderNum, count }] — job docs ({ id, ...data }) with kitProgress.orderNum whose five steps are not all done;
+ *                                          done here = the four hand steps AND the stored cutKit copy (the only cut signal without loading sheets); sorted by orderNum (numeric), then jobName
  * No DOM, no Firestore, no clock. Browser global `KitProgress`; module.exports for node --test.
  */
 const KitProgress = (() => {
@@ -91,7 +93,22 @@ const KitProgress = (() => {
     return { count, allDone: count === STEPS.length };
   }
 
-  return { STEPS, cutKitState, progressFrom, cutKitCopyAction, stepView, views, summary };
+  function kitsToPack(jobDocs) {
+    const out = [];
+    for (const d of Array.isArray(jobDocs) ? jobDocs : []) {
+      if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !d.id) continue;
+      const kp = d.kitProgress;
+      if (!kp || typeof kp !== 'object' || typeof kp.orderNum !== 'string' || !kp.orderNum) continue;
+      if (typeof d.jobName !== 'string' || !d.jobName) continue;   // nothing to open it by
+      const cut = (kp.cutKit && typeof kp.cutKit === 'object' && Number.isFinite(kp.cutKit.at)) ? 1 : 0;
+      const count = Object.keys(progressFrom(d)).length + cut;
+      if (count >= STEPS.length) continue;
+      out.push({ jobKey: d.id, jobName: d.jobName, orderNum: kp.orderNum, count });
+    }
+    return out.sort((a, b) => (Number(a.orderNum) - Number(b.orderNum)) || a.orderNum.localeCompare(b.orderNum) || a.jobName.localeCompare(b.jobName));
+  }
+
+  return { STEPS, cutKitState, progressFrom, cutKitCopyAction, stepView, views, summary, kitsToPack };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = KitProgress;

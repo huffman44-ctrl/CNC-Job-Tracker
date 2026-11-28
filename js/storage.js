@@ -420,6 +420,22 @@ const Storage = (() => {
     }
   }
 
+  // One job's sheets by job name, finished or not (the "Kits to pack" list reaches an exported kit this way).
+  // One-off read, single-field where, no orderBy (see the board query note above). Same doc.data() mapping as the board.
+  async function loadJobSheets(jobName) {
+    if (!db) return Object.values(localFinished).filter(s => (s.jobName || s.fileName) === jobName);
+    try {
+      const snap = await db.collection('sheets').where('jobName', '==', jobName).get();
+      if (snap.docs.length) return snap.docs.map(doc => doc.data());
+      // A sheet with no job name is its own job, named by its file (Keys.jobOf).
+      const byFile = await db.collection('sheets').where('fileName', '==', jobName).get();
+      return byFile.docs.map(doc => doc.data());
+    } catch (e) {
+      console.warn('Firestore loadJobSheets failed:', e);
+      return [];
+    }
+  }
+
   // The re-upload guard reads Firestore, not the in-memory array: finished sheets are not in
   // the array any more, and re-dropping one must not silently overwrite it (spec §5.2).
   // CONTRACT: resolves the doc data when it exists; resolves null ONLY for a confirmed missing
@@ -443,9 +459,11 @@ const Storage = (() => {
     return patch;
   }
 
+  const localFinished = {};   // no-database mode only: sheets finished in this tab, so a kit can be reopened after its export
+
   // NOT swallowed: if this throws, exportJob keeps the job on the board and says so.
   async function finishSheets(sheetList, by) {
-    if (!db) return { count: sheetList.length };
+    if (!db) { sheetList.forEach(s => { localFinished[s.fileKey] = { ...s, finished: true, finishedAt: Date.now(), finishedBy: by || '' }; }); return { count: sheetList.length }; }
     const now = Date.now();
     for (let i = 0; i < sheetList.length; i += WRITE_BATCH) {
       const batch = db.batch();
@@ -457,7 +475,7 @@ const Storage = (() => {
 
   async function unfinishSheets(fileKeys) {
     // finishedAt/finishedBy are deliberately kept: the put-back archive notice uses finishedAt.
-    if (!db) return;
+    if (!db) { fileKeys.forEach(k => { delete localFinished[k]; }); return; }
     for (let i = 0; i < fileKeys.length; i += WRITE_BATCH) {
       const batch = db.batch();
       fileKeys.slice(i, i + WRITE_BATCH).forEach(k => batch.update(db.collection('sheets').doc(k), { finished: false }));
@@ -513,10 +531,18 @@ const Storage = (() => {
     if (!VANLAB_PRINTS.includes(kind)) throw new Error('unknown VanLab print: ' + kind);
   }
 
+  const localKitListeners = new Set();   // no-database mode only: onKitJobsChange listeners
+  function localKitJobs() {
+    return Object.entries(localJobDocs)
+      .filter(([, d]) => d.kitProgress && typeof d.kitProgress.orderNum === 'string' && d.kitProgress.orderNum > '')
+      .map(([id, d]) => ({ id, ...JSON.parse(JSON.stringify(d)) }));
+  }
+
   function changeLocalJobDoc(jobKey, edit) {
     const doc = localJobDocs[jobKey] = localJobDocs[jobKey] || {};
     edit(doc);
     (localJobListeners[jobKey] || []).forEach(cb => cb(JSON.parse(JSON.stringify(doc))));
+    localKitListeners.forEach(cb => cb(localKitJobs()));
   }
 
   async function setVanlabPrinted(jobKey, jobName, kind, record) {
@@ -562,6 +588,20 @@ const Storage = (() => {
       return;
     }
     await db.collection('jobs').doc(jobKey).set({ kitProgress: { [key]: firebase.firestore.FieldValue.delete() } }, { merge: true });
+  }
+
+  // Live list of every job doc that carries kitProgress.orderNum (the "Kits to pack" list reads it; KitProgress.kitsToPack
+  // decides which are unfinished). ONE single-field query, no orderBy, so no composite index. cb([{ id, ...data }]); returns the unsubscribe.
+  function onKitJobsChange(cb) {
+    if (!db) {
+      localKitListeners.add(cb);
+      cb(localKitJobs());
+      return () => localKitListeners.delete(cb);
+    }
+    return db.collection('jobs').where('kitProgress.orderNum', '>', '').onSnapshot(
+      snap => cb(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      err => console.warn('Firestore kit jobs listener failed:', err),
+    );
   }
 
   // Live view of one job doc while that job is open; cb(data or null). Returns the unsubscribe.
@@ -875,7 +915,7 @@ const Storage = (() => {
     }
   }
 
-  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, setKitStep, clearKitStep, onJobDocChange, migrateFinishedFlag };
+  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, loadJobSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, setKitStep, clearKitStep, onJobDocChange, onKitJobsChange, migrateFinishedFlag };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Storage;

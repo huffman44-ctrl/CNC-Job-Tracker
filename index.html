@@ -6,7 +6,7 @@
   <title>CNC Job Tracker</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23ff5a1f'/><text x='16' y='22' font-family='Arial Black,sans-serif' font-size='12' font-weight='900' fill='white' text-anchor='middle'>CNC</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="css/style.css?v=36">
+  <link rel="stylesheet" href="css/style.css?v=37">
   <script>
     (function(){
       var t = localStorage.getItem('cnc::darkMode');
@@ -96,6 +96,7 @@
       <div class="header-right">
         <button class="dark-toggle" id="projects-dark-btn" aria-label="Toggle dark mode"></button>
         <button class="btn btn-ghost btn-sm" id="print-queue-btn">To Print</button>
+        <button class="btn btn-ghost btn-sm print-queue-btn--pending" id="kits-btn" type="button" hidden>Kits to pack</button>
         <button class="btn btn-ghost btn-sm" id="ticket-history-btn">Ticket History</button>
         <button class="btn btn-ghost btn-sm" id="manage-customers-btn">Manage Customers</button>
         <button class="btn btn-ghost btn-sm" id="billing-btn" hidden>Billing</button>
@@ -103,6 +104,10 @@
         <button class="btn btn-ghost btn-sm" id="upload-new-btn">+ Upload Job</button>
       </div>
     </header>
+    <div id="kits-panel" class="print-queue-panel kits-panel" hidden>
+      <div class="print-queue-head"><span id="kits-status" class="vanlab-status"></span></div>
+      <div id="kits-list" class="kits-list"></div>
+    </div>
     <div id="print-queue-panel" class="print-queue-panel" hidden>
       <div class="print-queue-head">
         <span id="print-queue-status" class="vanlab-status"></span>
@@ -815,7 +820,7 @@
   <script src="js/new-job-alert.js?v=1"></script>
   <script src="js/job-stickers.js?v=2"></script>
   <script src="js/upload-batch.js?v=1"></script>
-  <script src="js/storage.js?v=20"></script>
+  <script src="js/storage.js?v=21"></script>
   <script src="js/storage-owner.js?v=2"></script>
   <script src="js/features.js?v=1"></script>
   <script src="js/settings.js?v=5"></script>
@@ -845,7 +850,7 @@
   <script src="js/sequence.js?v=1"></script>
   <script src="js/vanlab-print.js?v=2"></script>
   <script src="js/vanlab-bar.js?v=3"></script>
-  <script src="js/kit-progress.js?v=2"></script>
+  <script src="js/kit-progress.js?v=3"></script>
   <script src="js/assembly-levels.js?v=1"></script>
   <script src="js/vanlab-billing-model.js?v=4"></script>
   <script src="js/vanlab-card.js?v=3"></script>
@@ -853,6 +858,6 @@
   <script src="js/manual-links.js?v=1"></script>
   <script src="js/packing-pdf.js?v=2"></script>
   <script src="js/crate-label-pdf.js?v=1"></script>
-  <script src="js/app.js?v=55"></script>
+  <script src="js/app.js?v=56"></script>
 </body>
 </html>

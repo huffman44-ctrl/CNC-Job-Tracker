@@ -34,6 +34,7 @@ let currentProject = null; // jobName string when inside a project, null on dire
 let finishedSheets  = [];     // owners' "Show finished jobs" view (one-shot load, not a listener)
 let showFinished    = false;  // the Projects checkbox
 let viewingFinished = false;  // the open job came from the finished list
+let viewingKit      = false;  // ...from the Kits to pack list: read-only like a finished job, but open to operators (the owners-only gate in applyFeatureNav skips it)
 let cardReturn      = null;   // 'billing' while the open job card was reached from Billing (Back returns there)
 function visibleSheets() { return (showFinished || viewingFinished) ? finishedSheets : sheets; }
 let modalCtx       = null;
@@ -179,6 +180,7 @@ document.getElementById('clear-cancel').addEventListener('click', closeClearModa
 document.getElementById('clear-confirm').addEventListener('click', confirmClear);
 document.getElementById('back-to-projects-btn').addEventListener('click', () => {
   viewingFinished = false;
+  viewingKit = false;
   currentProject = null;
   vanlabForgetJob();   // the next open of any job (from the board or Billing) gets a fresh bar and lookup
   if (cardReturn === 'billing') { cardReturn = null; setCardBackLabel(); BillingScreen.show({ resume: true }); return; }
@@ -482,6 +484,7 @@ function hideAllScreens() {
 function resetFinishedView() {
   showFinished = false;
   viewingFinished = false;
+  viewingKit = false;
   const box = document.getElementById('projects-show-finished');
   if (box) box.checked = false;
 }
@@ -499,6 +502,7 @@ function showProjectsScreen() {
   projectsScreen.hidden      = false;
   renderProjects();
   renderPrintQueue();
+  renderKitsToPack();
 }
 
 function showLoginScreen() {
@@ -1085,6 +1089,7 @@ function buildProjectCard(jobName, projectSheets) {
     if (!showFinished) { newJobs.opened(jobName); renderNewJobBanner(); }
     currentProject = jobName;
     viewingFinished = showFinished;
+    viewingKit = false;
     vanlabForgetJob();
     showContentScreen();
   });
@@ -2696,6 +2701,66 @@ printQueueBtn.addEventListener('click', () => {
   renderPrintQueue();
 });
 
+/* ══════════════════════════════════════════
+   Kits to pack — VanLab kits whose five steps aren't all ticked, exported or not (spec .scratch/kit-progress, ticket 03)
+   The list is KitProgress.kitsToPack over the live jobs/ docs that carry kitProgress.orderNum. An exported job's sheets are
+   not on the board, so picking one reads that job's sheets by name (Storage.loadJobSheets) and opens them in a read-only
+   "kit view": viewingFinished + viewingKit (the latter keeps the owners-only finished gate in applyFeatureNav from
+   throwing Collin out). kitSyncCutKitCopy skips viewingFinished, so this view never writes the cutKit copy.
+══════════════════════════════════════════ */
+const kitsBtn    = document.getElementById('kits-btn');
+const kitsPanel  = document.getElementById('kits-panel');
+const kitsList   = document.getElementById('kits-list');
+const kitsStatus = document.getElementById('kits-status');
+let kitJobDocs = [];
+let kitOpenToken = 0;   // a newer pick (or leaving) makes an older in-flight load stand down
+
+function renderKitsToPack() {
+  const kits = KitProgress.kitsToPack(kitJobDocs);
+  kitsBtn.hidden = kits.length === 0;
+  kitsBtn.textContent = `Kits to pack (${kits.length})`;
+  if (!kits.length) { kitsPanel.hidden = true; return; }
+  if (kitsPanel.hidden) return;
+  kitsList.innerHTML = kits.map(k =>
+    `<button type="button" class="kits-row" data-job="${escHtml(k.jobName)}"><span class="kits-row-name">Order ${escHtml(k.orderNum)} · ${escHtml(k.jobName)}</span><span class="kits-row-count">${k.count} of ${KitProgress.STEPS.length}</span></button>`
+  ).join('');
+}
+
+function watchKitJobs() { Storage.onKitJobsChange(docs => { kitJobDocs = docs; renderKitsToPack(); }); }
+
+function kitsSetStatus(text) { kitsStatus.textContent = text || ''; kitsStatus.classList.toggle('vanlab-status-error', !!text); }
+
+async function openKitJob(jobName) {
+  const token = ++kitOpenToken;
+  kitsSetStatus('');
+  let list = null;
+  if (!sheets.some(s => Keys.jobOf(s) === jobName)) {
+    kitsSetStatus('Opening…');
+    list = await Storage.loadJobSheets(jobName);
+    if (token !== kitOpenToken) return;
+    if (!list.length) { kitsSetStatus("Couldn't load that job's sheets — try again."); return; }
+    kitsSetStatus('');
+  }
+  hideAllScreens();
+  cardReturn = null; setCardBackLabel();
+  resetFinishedView();
+  if (list) { finishedSheets = list; viewingFinished = true; viewingKit = true; }
+  currentProject = jobName;
+  kitsPanel.hidden = true;
+  vanlabForgetJob();
+  showContentScreen();
+}
+
+kitsBtn.addEventListener('click', () => {
+  kitsPanel.hidden = !kitsPanel.hidden;
+  kitsSetStatus('');
+  renderKitsToPack();
+});
+kitsList.addEventListener('click', e => {
+  const row = e.target.closest('.kits-row');
+  if (row) openKitJob(row.dataset.job);
+});
+
 printQueueShowPrinted.addEventListener('change', renderPrintQueue);
 printQueueUndo.addEventListener('click', () => { if (pqMainPanel.undoId) pqUnmarkPrinted(pqMainPanel, pqMainPanel.undoId, printQueueUndo); });
 printQueueClearOld.addEventListener('click', pqClearOld);
@@ -3078,7 +3143,7 @@ function applyFeatureNav() {
   if (!Features.on('billing') && billingScreens().some(el => !el.hidden)) showProjectsScreen();
   document.getElementById('projects-show-finished-wrap').hidden = !Features.on('jobCard');
   if (!Features.on('jobCard')) { const op = document.getElementById('owner-panel'); op.hidden = true; op.innerHTML = ''; }
-  if (!Features.on('jobCard') && (showFinished || viewingFinished)) {
+  if (!Features.on('jobCard') && (showFinished || (viewingFinished && !viewingKit))) {
     const wasInside = !contentScreen.hidden;
     resetFinishedView();
     if (wasInside) { currentProject = null; showProjectsScreen(); }
@@ -3101,9 +3166,9 @@ function rerenderCurrent() {
 // otherwise the owner's finished view (list handed over by Billing). Back returns to Billing.
 function openJobFromBilling(jobName, finishedList) {
   if (sheets.some(s => Keys.jobOf(s) === jobName)) {
-    currentProject = jobName; viewingFinished = false;
+    currentProject = jobName; viewingFinished = false; viewingKit = false;
   } else {
-    finishedSheets = finishedList || []; viewingFinished = true; currentProject = jobName;
+    finishedSheets = finishedList || []; viewingFinished = true; viewingKit = false; currentProject = jobName;
   }
   cardReturn = 'billing'; setCardBackLabel();
   hideAllScreens();
@@ -3190,6 +3255,7 @@ async function loadDataAndShowApp() {
   showProjectsScreen();
 
   Storage.onSheetsChange(applySheetsSnapshot);
+  watchKitJobs();
 
   Storage.onCompletionChange(() => {
     BillingScreen.render();   // no-op unless Billing is open
@@ -3298,6 +3364,7 @@ async function initApp() {
       // Intentional local-testing fallback (FIREBASE_CONFIG.projectId is a
       // "PASTE..." placeholder) - keep degrading open, unchanged.
       loadingScreen.classList.add('hidden');
+      watchKitJobs();   // local job docs only, so the Kits to pack list works in a test copy too
     }
   }
 }

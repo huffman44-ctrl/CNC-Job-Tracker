@@ -179,3 +179,42 @@ test('cutKitCopyAction: done but time unreadable (at null) writes nothing', () =
   assert.equal(KitProgress.cutKitCopyAction(d, undefined), null);
   assert.equal(KitProgress.cutKitCopyAction(d, { at: 5, by: 'Collin', auto: true }), null);
 });
+
+// ── kitsToPack (ticket 03): the "Kits to pack" list ──
+const step = (n) => ({ at: n, by: 'Collin' });
+const job = (id, jobName, kp) => ({ id, jobName, kitProgress: kp });
+const hand4 = { cutCrate: step(1), buildCrate: step(2), packKit: step(3), packHardware: step(4) };
+
+test('kitsToPack: a job doc with no kitProgress (or no orderNum) is not listed', () => {
+  const docs = [{ id: 'proj_a', jobName: 'A' }, job('proj_b', 'B', {}), job('proj_c', 'C', { cutCrate: step(1) }), job('proj_d', 'D', { orderNum: '' })];
+  assert.deepEqual(KitProgress.kitsToPack(docs), []);
+});
+
+test('kitsToPack: malformed docs are skipped, never thrown on', () => {
+  const docs = [null, undefined, 'x', 5, { id: 'proj_a', kitProgress: 'nope' }, { id: 'proj_b', kitProgress: { orderNum: 7 } },
+    job('proj_c', '', { orderNum: '1' }), { kitProgress: { orderNum: '1' }, jobName: 'No id' }, job('proj_ok', 'Fine', { orderNum: '1210' })];
+  assert.deepEqual(KitProgress.kitsToPack(docs).map(k => k.jobKey), ['proj_ok']);
+});
+
+test('kitsToPack: 3 of 5 is listed with its order, name and count', () => {
+  const kp = { orderNum: '1210', cutKit: { at: 9, by: 'Collin', auto: true }, cutCrate: step(1), packKit: step(3) };
+  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'Order 1210 Job', kp)]), [{ jobKey: 'proj_a', jobName: 'Order 1210 Job', orderNum: '1210', count: 3 }]);
+});
+
+test('kitsToPack: all five done (four hand steps + the stored cutKit copy) leaves the list', () => {
+  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'A', { orderNum: '1', cutKit: { at: 9, by: 'C', auto: true }, ...hand4 })]), []);
+});
+
+test('kitsToPack: four hand steps but no cutKit copy is still listed (4 of 5)', () => {
+  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'A', { orderNum: '1', ...hand4 })]).map(k => k.count), [4]);
+});
+
+test('kitsToPack: a malformed hand tick does not count', () => {
+  const kp = { orderNum: '1', cutCrate: { by: 'C' }, buildCrate: 'x', packKit: step(3) };
+  assert.equal(KitProgress.kitsToPack([job('proj_a', 'A', kp)])[0].count, 1);
+});
+
+test('kitsToPack: sorted by order number as a number (9 before 10), then job name', () => {
+  const docs = [job('proj_c', 'Zed', { orderNum: '1210' }), job('proj_a', 'Order 9', { orderNum: '99' }), job('proj_b', 'Alpha', { orderNum: '1210' }), job('proj_d', 'X', { orderNum: '1195' })];
+  assert.deepEqual(KitProgress.kitsToPack(docs).map(k => k.jobKey), ['proj_a', 'proj_d', 'proj_b', 'proj_c']);
+});
