@@ -47,7 +47,7 @@ kitProgress: {
 - HQ `firestore.rules` already allows `jobs/` read/create/update for operators (checked 2026-11-28, line 65). If a rules change turns out to be needed, stop: that needs Travis plus a Fable review.
 
 ### Cut the kit (derived)
-- Done ⇔ the job has ≥1 sheet and every sheet's `completions/{fileKey}.status === 'complete'`.
+- Done ⇔ the job has ≥1 sheet and every sheet counts as cut by the job screen's own rule (`isCompleted`: a completion record that isn't `in-progress`, so old records with no `status` count too).
 - `at` = the latest `completedAt` among them; `by` = that sheet's `operator`.
 - Not done → the row reads "9 of 12 sheets Complete" with a dashed box and a "ticks itself" tag.
 - The card always shows the derived state. The stored `cutKit` copy is only for the CRM: the browser writes it when derived-done and the stored copy is missing or different, and deletes it when a sheet is moved back off Complete. Same inputs → same value, so two open browsers writing it is harmless.

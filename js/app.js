@@ -1110,7 +1110,7 @@ function sheetStatusClass(sheet) {
 function renderAllSheets() {
   const displaySheets = getDisplaySheets();
   drawOwnerPanel(displaySheets);
-  renderKitCard(displaySheets);
+  try { renderKitCard(displaySheets); } catch (e) { console.error('Kit progress card failed', e); }
   headerSheetCount.textContent = `${displaySheets.length} sheet${displaySheets.length !== 1 ? 's' : ''}`;
 
   if (!displaySheets.length) {

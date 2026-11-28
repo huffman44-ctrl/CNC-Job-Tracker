@@ -54,6 +54,26 @@ test('cutKitState: an unreadable completedAt does not break it; blank operator r
   const s = KitProgress.cutKitState(sheets(1), { k0: { status: 'complete', completedAt: 'garbage', operator: '' } });
   assert.equal(s.done, true);
   assert.equal(s.at, null);
+  assert.equal(s.by, 'Someone');
+});
+
+test('cutKitState: an old record with no status counts as cut, like the job screen does', () => {
+  const s = KitProgress.cutKitState(sheets(2), {
+    k0: { completedAt: '2026-11-25T23:10:00.000Z', operator: 'Collin' },
+    k1: { status: 'complete', completedAt: '2026-11-25T20:00:00.000Z', operator: 'Travis' },
+  });
+  assert.equal(s.done, true);
+  assert.equal(s.cut, 2);
+  assert.equal(s.by, 'Collin');
+});
+
+test('cutKitState: a null or missing completedAt is never read as 1970', () => {
+  const s = KitProgress.cutKitState(sheets(2), {
+    k0: { status: 'complete', completedAt: null, operator: 'Collin' },
+    k1: { status: 'complete', operator: 'Travis' },
+  });
+  assert.equal(s.done, true);
+  assert.equal(s.at, null);
 });
 
 test('progressFrom: keeps the four hand steps, drops cutKit and malformed entries', () => {

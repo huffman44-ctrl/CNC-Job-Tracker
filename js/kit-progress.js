@@ -27,9 +27,11 @@ const KitProgress = (() => {
     let cut = 0, lastAt = null, lastBy = null;
     for (const s of list) {
       const rec = comps[s.fileKey];
-      if (!rec || rec.status !== 'complete') continue;
+      // Same rule as app.js isCompleted(): any record that isn't in-progress is cut
+      // (old records from before the 3-state workflow have no status at all).
+      if (!rec || typeof rec !== 'object' || rec.status === 'in-progress') continue;
       cut++;
-      const t = new Date(rec.completedAt).getTime();
+      const t = rec.completedAt ? new Date(rec.completedAt).getTime() : NaN;
       if (Number.isFinite(t) && (lastAt === null || t >= lastAt)) {
         lastAt = t;
         lastBy = String(rec.operator || '').trim() || 'Someone';
