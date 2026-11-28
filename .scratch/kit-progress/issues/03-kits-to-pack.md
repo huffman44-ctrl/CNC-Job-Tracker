@@ -1,6 +1,6 @@
 # 03 — "Kits to pack": reach a kit after its job is exported
 
-Status: ready-for-agent
+Status: done (2026-11-28, branch claude/kit-progress a1c529b + review fix; not merged, not pushed)
 
 Blocked by: 02
 
@@ -23,3 +23,7 @@ Collin prints the kit paperwork during or right after cutting, and exporting a j
 - Tests for the list logic (pure function over job docs). Browser check (PASTE): an exported VanLab job with 3 of 5 shows under Kits to pack, opens, takes a tick, leaves the list at 5 of 5.
 - `?v=` bumped. Opus review.
 - **Go-live (tickets 01–03 together):** only after VanLab billing is up and running; rebase on master first, both browser checks + `node --test` green, Travis says go, then the go-live skill. Collin's shop PC needs Ctrl+Shift+R.
+
+## Comments
+
+2026-11-28 — Built by a Sonnet subagent (a1c529b), reviewed by a fresh Opus subagent: no must-fix. Should-fixes fixed: the kit view may write (never clear) a missing cutKit copy, so a kit can always leave the list; a slow sheet load no longer yanks Collin out of what he opened meanwhile; new-job banner cleared. Choices: list sorted by order number; listing "done" = four hand steps + stored cutKit copy; operators open an exported kit through a `viewingKit` flag that only relaxes the owners-only finished-view gate (owner panel, billing, put-back stay owner-only); `loadJobSheets` falls back to `fileName` for sheets with no job name. HQ rules read-only: operators may read all of `sheets` and `jobs`, so no rules change. Left as nit: sort mixes number/text compare for non-digit order numbers. node --test 919/919; kit-progress, phase1, phase2 and vanlab browser checks SUITE: PASS (phase2/vanlab before the review fix).
