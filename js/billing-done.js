@@ -36,7 +36,8 @@ const BillingDone = (() => {
     if (isLaborOnly(inv)) return null;
     if (inv.logWritten) {
       const k = inv.sheetKeys.length;
-      return `The Master Job Log now has #${inv.number} on ${k === 1 ? 'its 1 row' : `all ${k} rows`}.`;
+      const base = `The Master Job Log now has #${inv.number} on ${k === 1 ? 'its 1 row' : `all ${k} rows`}.`;
+      return inv.vanlab ? base + ' Invoice number sent to the CRM (shows there within 15 minutes).' : base;
     }
     return `The log could not be updated (${inv.logError || 'unknown reason'}) — retry from Billing.`;
   }

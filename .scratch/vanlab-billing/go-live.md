@@ -20,34 +20,8 @@ Order matters: the website change is invisible until step 4 switches VanLab on, 
 - Shop PC: **Ctrl + Shift + R** on the job tracker after the deploy.
 - Nothing looks different yet: VanLab is still "Billed outside this app".
 
-## 3. Add the three new actions to the live Apps Script (you, Claude reading along)
-Never paste the whole repo file over the live script (the live one differs).
-1. Open the live script (script.google.com → the job tracker's logging endpoint project).
-2. Click **+** next to Files → **Script** → name it `vanlab`.
-3. Paste in, from the repo's `apps-script/logging-endpoint.gs`, only these:
-   - Constants: `COST_SHEET_SPREADSHEET_ID` (replace the PASTE value with the cost sheet's id — the long code in its web address between `/d/` and `/edit`), `TRACKER_PRICES_TAB`, `VL_DELIVERY_HEADER`, `VL_CRATE_HEADER`, `VL_INVOICE_HEADER`, `VL_ORDERNUM_HEADER`, `VL_VAN_HEADER`, `VL_ASSEMBLY_HEADER`.
-   - Functions: `vlGate_`, `vlNorm_`, `vlNumOrNull_`, `vlFindHeaderCol_`, `vlParseDelivery_`, `vlParseCrate_`, `vlSetDecision_`, `vlReadPrices_`, `vlOrderFromRow_`, `vlReadOrderRows_`, `vanlabPrices`, `vanlabOrder`, `vanlabSetInvoice`.
-4. In the live `doPost`, inside its `try { … }`, add the three `if (body.action === 'vanlab…')` lines (copy them from the repo's doPost).
-5. Check the live script already has: `verifyFirebaseIdToken`, `cellText_`, `orderFields_`, `parseVanKey`, `normalizeOrderId`, `jsonOut`, `FIREBASE_API_KEY`, `OWNER_UIDS` (with your uid), `ALLOWED_UIDS`, `ORDER_LOG_SPREADSHEET_ID`, `ORDER_LOG_TAB`, `ORDER_LOG_HEADER_ROW`, and a try/catch around the actions in doPost. The live script was hand-edited for the Sticker Feed, so also check the live `orderFields_` still reads columns B, E and F (index 1, 4, 5) — not only that it exists.
-   - Checked 2026-11-28: the Order Log sits in the VanLab shared drive and Travis's personal account can only **view** it. Find which account the script runs as (Deploy → Manage deployments → "Execute as") and share the Order Log with that account as **Editor** before step 4.
-   - The account the script runs as must be able to **edit** the Order Log (until now the script only read it) and **view** the cost sheet. If it can't, nothing breaks: the invoice still imports, the Recent invoices list shows the Order Log error, and Retry works once access is fixed.
-6. Check the Order Log's row-4 headers match the constants (taken from the July xlsx copy): B "VanLab Order Number", E "Customer Van", F "Kit Level/Assembly Number (Link)", K "Ship/ Collection/ Install", O "Shipping Crate RQD?", U "GB Invoice #". If one differs, change the **constant**, never the sheet. "Shipping Crate RQD?" must hold Yes/No text, not checkboxes.
-7. **Deploy → Manage deployments → the deployment whose URL matches the tracker → Edit (pencil) → Version: New version → Deploy.** (A brand-new deployment gets a new URL and the tracker wouldn't see it.)
-
-## 4. Switch VanLab on (you, in the tracker)
-Settings → Customers → **VanLab Holdings**:
-1. Price list → **VanLab kits**.
-2. First make sure every order you billed by hand has its **GB Invoice #** filled in the Order Log (those orders then refuse to bill again even if they show).
-3. VanLab bills start on → **the day after the last cut day you billed by hand** → **Save**. Sheets cut ON the start date count as new; everything cut before it was billed by hand and never shows. (An order fully cut before that date but not yet billed by hand will not show either — bill it by hand.)
-4. Untick **Billed outside this app**.
-- VanLab jobs don't take design/CAM hours: bill that time with **Re-CAM** on the order. A VanLab job with hours entered shows under "Needs attention" until the hours are deleted from its job card.
-
-## 5. Bill the first real order and compare (you + Claude)
-1. Billing → the VanLab Holdings card → the first order that says ready.
-2. Open it; check van, ship / pickup / install, sheet count and total against how you'd have typed it by hand.
-3. Bill → check the number in QuickBooks → Download → import into QuickBooks → **Imported OK**.
-4. Check the Order Log: that order's **GB Invoice #** now holds the number.
-If anything is off, stop — Cancel undoes a bill that wasn't imported.
+## 3–5. Apps Script, switching VanLab on, the first real bill
+Replaced by the CRM-based build: follow `../vanlab-billing-crm/spec.md` § Go-live (Entity Store feed columns first, then the live Apps Script paste with the three doPost lines and a New version on the existing deployment, then fill `gb.invoice` in the CRM for orders already billed by hand and set the start date, then Settings › Customers › VanLab Holdings: price list → **VanLab kits**, untick **Billed outside this app**, bill one real order and check QuickBooks → the CRM within 15 minutes). The Order Log access and header checks are no longer needed: billing reads the Sticker Feed (a CRM copy), not the Order Log.
 
 ## Later — Eva
 When Eva starts billing, all three, or she'll hit a wall somewhere:

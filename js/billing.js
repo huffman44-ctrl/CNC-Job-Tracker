@@ -197,7 +197,7 @@ const BillingScreen = (() => {
     });
   }
 
-  // The VanLab card's model: same accessors as model(), plus the cost-sheet prices, the Order Log lookups and the
+  // The VanLab card's model: same accessors as model(), plus the cost-sheet prices, the CRM lookups and the
   // owner's unsaved choices from VanlabCard. VanLab jobs never reach model() (BillingModel skips them).
   function buildVanlabModel() {
     const inv = OwnerStore.invoicing();

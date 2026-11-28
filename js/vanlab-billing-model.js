@@ -4,7 +4,7 @@
  * skips every job whose customer's price list is 'vanlab'; this file owns them. No DOM, no Firestore, no
  * endpoint calls, no clock, and NO money arithmetic — every dollar comes from VanlabPricing.priceOrder().
  * All data arrives through build()'s accessors (the same ones BillingModel.build gets) plus the cost-sheet
- * `prices`, the Order Log lookups (`orders`) and the screen's unsaved `choicesOf`. Local-date strings only.
+ * `prices`, the CRM lookups (`orders`, read from the Sticker Feed — a CRM copy) and the screen's unsaved `choicesOf`. Local-date strings only.
  * Browser global `VanlabBillingModel`; module.exports for node --test.
  */
 const VanlabBillingModel = (() => {
@@ -175,8 +175,8 @@ const VanlabBillingModel = (() => {
     // A conflict only stands until the caller makes its own delivery choice.
     let deliveryConflict = null;
     if (!choiceOk) {
-      if (delivery === 'install' && crateRequired === true) deliveryConflict = 'The Order Log says install but also asks for a shipping crate — pick one.';
-      else if ((delivery === 'ship' || delivery === 'pickup') && crateRequired === false) deliveryConflict = `The Order Log says ${delivery} but no shipping crate — pick one.`;
+      if (delivery === 'install' && crateRequired === true) deliveryConflict = 'The CRM says install but also asks for a shipping crate — pick one.';
+      else if ((delivery === 'ship' || delivery === 'pickup') && crateRequired === false) deliveryConflict = `The CRM says ${delivery} but no shipping crate — pick one.`;
     }
     const decoded = lookupOk ? decodeAssembly(lookup.assembly) : null;
     const hex = !!(decoded && decoded.some(([name, on]) => name === 'Hex Flooring' && on === true));
@@ -197,19 +197,19 @@ const VanlabBillingModel = (() => {
       const nums = [...new Set([...billed.map(e => e.sb && e.sb.invoiceNumber), ...(dropped ? dropped.invoices : [])].filter(v => v != null))];
       return set('already-billed', nums.length ? `Order ${orderNum} is already on invoice ${nums.join(' and ')}.` : `Order ${orderNum} is already on an invoice.`);
     }
-    if (lookupOk && lookup.gbInvoice) return set('already-billed', `The Order Log shows this order on invoice ${lookup.gbInvoice}.`);
+    if (lookupOk && lookup.gbInvoice) return set('already-billed', `The CRM shows this order on invoice ${lookup.gbInvoice}.`);
     if (dropped && dropped.count) return set('before-start', `Part of order ${orderNum} was cut before VanLab billing started — bill it by hand.`);
     if (conflictJobs.length) return set('order-conflict', conflictJobs.length === 1 ? `Job ${conflictJobs[0]} also carries this order — fix its file names first.` : `Jobs ${conflictJobs.join(', ')} also carry this order — fix their file names first.`);
     if (cutCount < sheets.length) return set('partly-cut', `${cutCount} of ${plural(sheets.length, 'sheet', 'sheets')} cut.`);
     if (lookup === undefined || lookup === null) return set('checking', `Looking up order ${orderNum}…`);
-    if (lookup.error) return set('lookup-failed', `Couldn't read the Order Log: ${lookup.error}`);
-    if (lookup.notFound) return set('not-in-order-log', `Order ${orderNum} isn't in the Order Log. Add it there, then click Check again.`);
+    if (lookup.error) return set('lookup-failed', `Couldn't read the CRM copy: ${lookup.error}`);
+    if (lookup.notFound) return set('not-in-order-log', `Order ${orderNum} isn't in the CRM yet. Add it there, wait for the 15-minute copy, then click Check again.`);
     if (!prices) return set('prices-missing', 'Loading prices…');
     if (prices.error) return set('prices-missing', `Couldn't read the cost sheet: ${prices.error}`);
-    if (!delivery) return set('delivery-unknown', "The Order Log doesn't say ship, pickup or install — pick one.");
+    if (!delivery) return set('delivery-unknown', "The CRM doesn't say ship, pickup or install — pick one.");
     if (deliveryConflict) return set('delivery-unknown', deliveryConflict);
     if (!kitSheetKeys.length) return set('no-kit-sheets', 'Every sheet is ticked as a crate sheet — untick the kit sheets.');
-    if (vanKey == null) return set('not-priced', "The Order Log doesn't give a van for this order.");
+    if (vanKey == null) return set('not-priced', "The CRM doesn't give a van for this order.");
     try {
       const priced = VPR.priceOrder({ prices, vanKey, orderNum, kitSheets: kitSheetKeys.length, delivery, hex, extras });
       row.lines = priced.lines; row.total = priced.total; row.pricesSnapshot = clone(prices);

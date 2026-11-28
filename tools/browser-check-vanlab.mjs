@@ -2,7 +2,7 @@
 // Billing, the invoice lock / Imported OK / Cancel path, Collin sees nothing), against a PASTE-mode copy (Firebase AND
 // endpoint disabled), never the real config. Run from the repo root:
 //   node tools/browser-check-vanlab.mjs
-// The three VanLab endpoint calls (cost-sheet prices, Order Log lookup, Order Log write-back) are STUBBED IN THE PAGE:
+// The three VanLab endpoint calls (cost-sheet prices, CRM lookup (Sticker Feed copy), CRM write-back) are STUBBED IN THE PAGE:
 // nothing here reaches Apps Script, a Google sheet or Firestore. Expected money is computed in node with the real
 // js/vanlab-pricing.js. Prints PASS:/FAIL: lines and SUITE: PASS|FAIL; exits 1 on any FAIL or thrown error.
 // Fake names only (Northwind Van Kits, Cedar Hollow Signs, Test Van 170, Test Van Pass).
@@ -36,6 +36,8 @@ const sheetFile = (n, tail) => {
 const FILES_9901 = [1, 2, 3].map(i => sheetFile(9901, `Summary_Sheet ${i}`)).concat(sheetFile(9901, 'Crate'));
 const FILES_9902 = [1, 2].map(i => sheetFile(9902, `Summary_Sheet ${i}`));
 const FILE_9903 = sheetFile(9903, 'Summary_Sheet 1');
+const FILE_9904 = sheetFile(9904, 'Summary_Sheet 1');
+const STALE_FEED = "The CRM copy is more than 2 hours old — check Entity Store's 15-minute run";
 const FILE_STUDIO = sheetFile(1301, 'Summary_Sheet 1');
 // PASTE mode: BOTH configs are overwritten in the COPY, fully written before the server listens.
 writeFileSync(join(dst, 'js/firebase-config.js'), "const FIREBASE_CONFIG = { apiKey: 'x', authDomain: 'x', projectId: 'PASTE_DISABLED', appId: 'x' };\n");
@@ -123,20 +125,21 @@ async function main() {
     applyFeatureNav(); rerenderCurrent();
   }, extra);
   // The page-side stubs: PASTE mode answers null to every VanLab call, so these replace the three Endpoint functions
-  // (and the sign-in token) with recorders that return the fake cost sheet / Order Log. Nothing leaves the page.
-  const stubEndpoint = (page) => page.evaluate(({ prices, orders }) => {
+  // (and the sign-in token) with recorders that return the fake cost sheet / CRM copy. Nothing leaves the page.
+  const stubEndpoint = (page) => page.evaluate(({ prices, orders, stale }) => {
     window.__vl = { prices: 0, orders: {}, setInvoice: [], found9903: null };
     Auth.getIdToken = async () => 't';
     Endpoint.vanlabPrices = async () => { window.__vl.prices++; return JSON.parse(JSON.stringify(prices)); };
     Endpoint.vanlabOrder = async n => {
       n = String(n);
       window.__vl.orders[n] = (window.__vl.orders[n] || 0) + 1;
+      if (n === '9904') return { ok: false, error: stale };
       if (orders[n]) return JSON.parse(JSON.stringify(orders[n]));
       if (n === '9903' && window.__vl.found9903) return JSON.parse(JSON.stringify(window.__vl.found9903));
       return { notFound: true };
     };
     Endpoint.vanlabSetInvoice = async (o, n) => { window.__vl.setInvoice.push([String(o), Number(n)]); return { ok: true, written: true }; };
-  }, { prices: PRICES, orders: ORDERS });
+  }, { prices: PRICES, orders: ORDERS, stale: STALE_FEED });
 
   const toProjects = page => page.evaluate(() => showProjectsScreen());
   const openCard = async (page, orderNo) => {
@@ -204,9 +207,11 @@ async function main() {
   await openCard(page, 9902); await cutAll(page, 2);
   await uploadJob(page, FILE_9903, 'Northwind Van Kits');
   await openCard(page, 9903); await cutAll(page, 1);
+  await uploadJob(page, FILE_9904, 'Northwind Van Kits');
+  await openCard(page, 9904); await cutAll(page, 1);
   await uploadJob(page, FILE_STUDIO, 'Cedar Hollow Signs');
   await openCard(page, 1301); await cutAll(page, 1);
-  assert(await page.evaluate(() => sheets.filter(s => (Storage.get(s.fileKey, 'sheet') || {}).status === 'complete').length === 8), 'setup: all 8 sheets cut through the UI');
+  assert(await page.evaluate(() => sheets.filter(s => (Storage.get(s.fileKey, 'sheet') || {}).status === 'complete').length === 9), 'setup: all 9 sheets cut through the UI');
 
   // ── 1. Settings › Customers: price list VanLab kits, start date box + Save ──
   const vlKey = await page.evaluate(() => Keys.customer('Northwind Van Kits'));
@@ -248,12 +253,15 @@ async function main() {
   const line9902 = (await vlRow(page, 9902).locator('.billing-row-main').first().textContent()).trim();
   assert(/^Order 9902 · Test Van Pass · install \(no crate\) · 2 kit sheets · \$/.test(line9902) && await rowMoney(page, 9902) === T.o9902, `2 Order 9902 ready: 2 kit sheets, install, total ${T.o9902} (got "${line9902}")`);
   const r9903 = vlRow(page, 9903);
-  assert(await r9903.count() === 1 && /isn't in the Order Log/.test(await r9903.textContent()) && await r9903.locator('button[data-act="vl-check"]').count() === 1 && !(await rowReady(page, 9903)), '2 Order 9903 says it isn\'t in the Order Log, has Check again and no Bill button');
+  assert(await r9903.count() === 1 && /Order 9903 isn't in the CRM yet\. Add it there, wait for the 15-minute copy, then click Check again\./.test(await r9903.textContent()) && await r9903.locator('button[data-act="vl-check"]').count() === 1 && !(await rowReady(page, 9903)), '2 Order 9903 says it isn\'t in the CRM yet, has Check again and no Bill button');
+  const r9904 = vlRow(page, 9904);
+  await page.waitForFunction(() => /Couldn't read the CRM copy/.test((document.querySelector('.billing-row[data-order="9904"]') || {}).textContent || ''), null, { timeout: 10000 }).catch(() => {});
+  assert(await r9904.count() === 1 && (await r9904.textContent()).includes(STALE_FEED) && !(await rowReady(page, 9904)), '2 Order 9904 (stale CRM copy) shows the stale-feed message and no Bill button');
   assert(await page.locator('.billing-card', { hasText: 'Cedar Hollow Signs' }).count() === 1, '2 the studio customer (Cedar Hollow Signs) still has its card next to VanLab');
   const vlCalls = await page.evaluate(() => window.__vl);
   assert(vlCalls.prices === 1 && vlCalls.orders['9901'] === 1 && vlCalls.orders['9902'] === 1 && vlCalls.orders['9903'] === 1, `2 each order looked up once, prices read once (${JSON.stringify(vlCalls)})`);
 
-  // ── 3. Order 9903 gets added to the Order Log → Check again ──
+  // ── 3. Order 9903 gets added to the CRM → Check again ──
   await page.evaluate(o => { window.__vl.found9903 = o; }, ORDER_9903);
   await r9903.locator('button[data-act="vl-check"]').click();
   await waitReady(page, 9903);

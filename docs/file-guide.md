@@ -48,7 +48,7 @@ CNC_WebApp/
 ├── package.json                 — `npm run serve` → `npx serve .` (no build step needed)
 ├── 260520_..._Summary_Sheet 9.html — tracked sample file at repo root (not in samples/)
 ├── samples/                    — gitignored; local-only scratch space for test HTML files, not committed
-└── apps-script/logging-endpoint.gs — Apps Script endpoint source (archive + log append + upsertRows (one log row per sheet keyed by Sheet Key, Phase 1) + print-queue uploadDoc/getDoc — Drive folder "CNC Print Queue" self-created on first upload, id kept in a script property; owner-only VanLab billing actions vanlabPrices/vanlabOrder/vanlabSetInvoice); pasted into script.google.com, not executed from the repo
+└── apps-script/logging-endpoint.gs — Apps Script endpoint source (archive + log append + upsertRows (one log row per sheet keyed by Sheet Key, Phase 1) + print-queue uploadDoc/getDoc — Drive folder "CNC Print Queue" self-created on first upload, id kept in a script property; owner-only VanLab billing actions vanlabPrices/vanlabOrder/vanlabSetInvoice — vanlabOrder and vanlabSetInvoice read the Sticker Feed (a CRM copy), and vanlabSetInvoice queues the invoice number on the feed's Invoiced tab for the CRM; neither opens the Order Log); pasted into script.google.com, not executed from the repo
 ```
 
 ## Architecture — screens and UI walk-through

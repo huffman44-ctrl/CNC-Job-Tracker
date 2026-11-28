@@ -1,5 +1,5 @@
 /**
- * js/vanlab-card.js — the VanLab card on the Billing screen: its per-visit screen state (cost-sheet prices, Order Log
+ * js/vanlab-card.js — the VanLab card on the Billing screen: its per-visit screen state (cost-sheet prices, CRM
  * lookups, the owner's unsaved choices, the open row and its add-a-line form) and the HTML it draws. DISPLAY AND
  * WIRING ONLY: every figure comes from VanlabBillingModel / VanlabPricing (rows arrive already priced); the lock and
  * import path is InvoiceScreen's. billing.js keeps only small hooks and calls cardHtml() / the controller here.

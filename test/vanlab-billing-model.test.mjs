@@ -103,7 +103,7 @@ test('state: already-billed from sheetBilling (in-progress and billed), never pr
 test('state: already-billed from the Order Log gbInvoice', () => {
   const r = one(world({ jobs: { J: { sheets: parts(2) } }, customers: CB(), orders: { '1213': lookup({ gbInvoice: '3627' }) } }));
   assert.equal(r.state, 'already-billed');
-  assert.equal(r.reason, 'The Order Log shows this order on invoice 3627.');
+  assert.equal(r.reason, 'The CRM shows this order on invoice 3627.');
 });
 
 test('precedence: already-billed beats partly-cut; partly-cut beats checking', () => {
@@ -125,10 +125,10 @@ test('state: checking, lookup-failed, not-in-order-log', () => {
   const c = mk({});
   assert.equal(c.state, 'checking'); assert.equal(c.reason, 'Looking up order 1213…');
   const f = mk({ '1213': { error: 'boom' } });
-  assert.equal(f.state, 'lookup-failed'); assert.equal(f.reason, "Couldn't read the Order Log: boom");
+  assert.equal(f.state, 'lookup-failed'); assert.equal(f.reason, "Couldn't read the CRM copy: boom");
   const n = mk({ '1213': { notFound: true } });
   assert.equal(n.state, 'not-in-order-log');
-  assert.equal(n.reason, "Order 1213 isn't in the Order Log. Add it there, then click Check again.");
+  assert.equal(n.reason, "Order 1213 isn't in the CRM yet. Add it there, wait for the 15-minute copy, then click Check again.");
 });
 
 test('state: prices-missing while loading and on error; pricesError on the card', () => {
@@ -151,7 +151,7 @@ test('state: delivery-unknown when the log has none; a choice fixes it', () => {
   const orders = { '1213': lookup({ delivery: null, crateRequired: null }) };
   const r = one(world({ jobs: { J: { sheets: [...parts(3), crateSheet()] } }, customers: CB(), orders }));
   assert.equal(r.state, 'delivery-unknown');
-  assert.equal(r.reason, "The Order Log doesn't say ship, pickup or install — pick one.");
+  assert.equal(r.reason, "The CRM doesn't say ship, pickup or install — pick one.");
   assert.equal(r.delivery, null); assert.equal(r.deliveryFromLog, null);
   const c = one(world({ jobs: { J: { sheets: [...parts(3), crateSheet()] } }, customers: CB(), orders, choices: { '1213': { delivery: 'pickup' } } }));
   assert.equal(c.state, 'ready'); assert.equal(c.delivery, 'pickup'); assert.equal(c.deliveryFromLog, null);
@@ -161,12 +161,12 @@ test('delivery conflict: install + crate required, and ship + no crate; blocks u
   const sheets = [...parts(3), crateSheet()];
   const a = one(world({ jobs: { J: { sheets } }, customers: CB(), orders: { '1213': lookup({ delivery: 'install', crateRequired: true }) } }));
   assert.equal(a.state, 'delivery-unknown');
-  assert.equal(a.deliveryConflict, 'The Order Log says install but also asks for a shipping crate — pick one.');
+  assert.equal(a.deliveryConflict, 'The CRM says install but also asks for a shipping crate — pick one.');
   assert.equal(a.reason, a.deliveryConflict);
   const b = one(world({ jobs: { J: { sheets } }, customers: CB(), orders: { '1213': lookup({ delivery: 'ship', crateRequired: false }) } }));
-  assert.equal(b.deliveryConflict, 'The Order Log says ship but no shipping crate — pick one.');
+  assert.equal(b.deliveryConflict, 'The CRM says ship but no shipping crate — pick one.');
   const p = one(world({ jobs: { J: { sheets } }, customers: CB(), orders: { '1213': lookup({ delivery: 'pickup', crateRequired: false }) } }));
-  assert.equal(p.deliveryConflict, 'The Order Log says pickup but no shipping crate — pick one.');
+  assert.equal(p.deliveryConflict, 'The CRM says pickup but no shipping crate — pick one.');
   // a choice resolves it
   const c = one(world({ jobs: { J: { sheets } }, customers: CB(), orders: { '1213': lookup({ delivery: 'install', crateRequired: true }) }, choices: { '1213': { delivery: 'install' } } }));
   assert.equal(c.state, 'ready'); assert.equal(c.deliveryConflict, null); assert.equal(c.delivery, 'install');

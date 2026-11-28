@@ -75,8 +75,8 @@ test('singular kit sheet', () => {
 test('Bill only on ready rows; Check again only on lookup-failed / not-in-order-log', () => {
   const states = [
     ['partly-cut', '3 of 4 sheets cut.'], ['already-billed', 'Order 1300 is already on invoice 3640.'], ['before-start', 'Part of order 1300 was cut before VanLab billing started — bill it by hand.'],
-    ['order-conflict', 'Job X also carries this order — fix its file names first.'], ['delivery-unknown', "The Order Log doesn't say ship, pickup or install — pick one."],
-    ['no-kit-sheets', 'Every sheet is ticked as a crate sheet — untick the kit sheets.'], ['not-priced', "The Order Log doesn't give a van for this order."],
+    ['order-conflict', 'Job X also carries this order — fix its file names first.'], ['delivery-unknown', "The CRM doesn't say ship, pickup or install — pick one."],
+    ['no-kit-sheets', 'Every sheet is ticked as a crate sheet — untick the kit sheets.'], ['not-priced', "The CRM doesn't give a van for this order."],
     ['prices-missing', 'Loading prices…'], ['checking', 'Looking up order 1300…'],
   ];
   states.forEach(([s, reason]) => {
@@ -165,9 +165,9 @@ test('open row: delivery buttons, current one marked', () => {
 });
 
 test('open row: deliveryConflict text shown above the delivery buttons', () => {
-  const r = otherRow('delivery-unknown', 'x', { deliveryConflict: 'The Order Log says install but also asks for a shipping crate — pick one.' });
+  const r = otherRow('delivery-unknown', 'x', { deliveryConflict: 'The CRM says install but also asks for a shipping crate — pick one.' });
   const html = VanlabCard.cardHtml(card([r]), UI({ openOrder: '1300' }));
-  assert.ok(has(html, 'The Order Log says install but also asks for a shipping crate — pick one.'));
+  assert.ok(has(html, 'The CRM says install but also asks for a shipping crate — pick one.'));
   assert.ok(html.indexOf('shipping crate — pick one') < html.indexOf('vl-delivery'));
 });
 

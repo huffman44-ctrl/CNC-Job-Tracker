@@ -462,21 +462,21 @@ const InvoiceStore = (() => {
     if (!isVanlab) {
       patch = master.ok ? { logWritten: true, logError: null, logWrittenAt: nowMs() } : { logWritten: false, logError: master.error };
     } else {
-      // The Order Log gets the invoice number too. Runs even when the Master write failed (both are idempotent).
+      // The CRM gets the invoice number too (queued on the Sticker Feed's Invoiced tab; it shows there within 15 minutes). Runs even when the Master write failed (both are idempotent).
       let orderLog;
       try {
-        if (!deps.vanlabSetInvoice) throw new Error("The Order Log write isn't set up on this computer");
+        if (!deps.vanlabSetInvoice) throw new Error("The CRM write isn't set up on this computer");
         if (!(cur.vanlab && cur.vanlab.orderNum)) throw new Error('this invoice has no VanLab order number');
         if (tokenFail) throw new Error(tokenFail.message || 'Sign-in token unavailable');
         const res = await deps.vanlabSetInvoice(cur.vanlab.orderNum, number, token);
         const outcome = EP().logWriteOutcome(res, hasDatabase());
-        orderLog = outcome.written ? { ok: true, error: null } : { ok: false, error: String(outcome.reason || 'The Order Log did not accept the write') };
+        orderLog = outcome.written ? { ok: true, error: null } : { ok: false, error: String(outcome.reason || 'The CRM did not accept the write') };
       } catch (e) {
-        orderLog = { ok: false, error: failText(e, 'Order Log update failed') };
+        orderLog = { ok: false, error: failText(e, 'CRM update failed') };
       }
       const parts = [];
       if (!master.ok) parts.push('Master Job Log: ' + master.error);
-      if (!orderLog.ok) parts.push('Order Log: ' + orderLog.error);
+      if (!orderLog.ok) parts.push('CRM: ' + orderLog.error);
       patch = parts.length ? { logWritten: false, logError: parts.join(' · ') } : { logWritten: true, logError: null, logWrittenAt: nowMs() };
     }
     const apply = base => ({ ...base, ...patch, updatedAt: nowMs(), updatedBy: by });

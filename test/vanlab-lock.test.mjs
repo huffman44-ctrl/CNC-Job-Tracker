@@ -153,8 +153,8 @@ test('Order Log refusal: logWritten false, prefixed error, invoice stays importe
   setImpl = async () => ({ ok: false, error: 'GB Invoice # already holds 3601' });
   const inv = await InvoiceStore.markImported(3601, BY);
   assert.equal(inv.status, 'imported'); assert.equal(inv.logWritten, false); assert.ok(!inv.logWrittenAt);
-  assert.equal(inv.logError, 'Order Log: GB Invoice # already holds 3601');
-  assert.equal(dataOf(db, 'invoices', '3601').logError, 'Order Log: GB Invoice # already holds 3601');
+  assert.equal(inv.logError, 'CRM: GB Invoice # already holds 3601');
+  assert.equal(dataOf(db, 'invoices', '3601').logError, 'CRM: GB Invoice # already holds 3601');
   setImpl = async () => ({ ok: true, written: true });
   const again = await InvoiceStore.writeBack(3601, BY);
   assert.equal(upsertCalls.length, 2); assert.equal(setCalls.length, 2);
@@ -177,7 +177,7 @@ test('both fail -> both parts joined with " · "; a thrown Order Log error uses 
   setImpl = async () => { throw new Error('order 4417 not found'); };
   const inv = await InvoiceStore.markImported(3601, BY);
   assert.equal(inv.logWritten, false);
-  assert.equal(inv.logError, 'Master Job Log: row 2 has no key · Order Log: order 4417 not found');
+  assert.equal(inv.logError, 'Master Job Log: row 2 has no key · CRM: order 4417 not found');
 });
 
 test('missing deps.vanlabSetInvoice -> not-set-up message (Master ok)', async () => {
@@ -185,7 +185,7 @@ test('missing deps.vanlabSetInvoice -> not-set-up message (Master ok)', async ()
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   const inv = await InvoiceStore.markImported(3601, BY);
   assert.equal(inv.logWritten, false);
-  assert.equal(inv.logError, "Order Log: The Order Log write isn't set up on this computer");
+  assert.equal(inv.logError, "CRM: The CRM write isn't set up on this computer");
   assert.equal(dataOf(db, 'invoices', '3601').status, 'imported');
 });
 
@@ -194,7 +194,7 @@ test('offline Order Log reply: failure with a database, success without one', as
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   setImpl = async () => ({ ok: true, written: false, offline: true });
   const inv = await InvoiceStore.markImported(3601, BY);
-  assert.equal(inv.logWritten, false); assert.match(inv.logError, /^Order Log: /); assert.match(inv.logError, /isn't set up on this computer/);
+  assert.equal(inv.logWritten, false); assert.match(inv.logError, /^CRM: /); assert.match(inv.logError, /isn't set up on this computer/);
   hasDatabase = false;
   const again = await InvoiceStore.writeBack(3601, BY);
   assert.equal(again.logWritten, true); assert.equal(again.logError, null);
@@ -295,7 +295,7 @@ test('vanlab invoice with no order number: Order Log part fails with its own mes
   db._seed('invoices', '3601', { number: 3601, status: 'imported', kind: 'vanlab', vanlab: {}, customerName: 'X', sheetKeys: ['v1'], perSheet: { v1: { row: rowFor('v1') } } });
   const inv = await InvoiceStore.writeBack(3601, BY);
   assert.equal(setCalls.length, 0); assert.equal(inv.logWritten, false);
-  assert.equal(inv.logError, 'Order Log: this invoice has no VanLab order number');
+  assert.equal(inv.logError, 'CRM: this invoice has no VanLab order number');
 });
 
 test('getIdToken throwing with no message: each part has its own neutral default; studio text unchanged', async () => {
@@ -303,5 +303,5 @@ test('getIdToken throwing with no message: each part has its own neutral default
   InvoiceStore.init(db, { getIdToken: async () => { throw new Error(''); }, upsertLogRows: async () => ({ ok: true }), vanlabSetInvoice: async () => ({ ok: true }), hasDatabase: () => true, getCompletion: completionOf });
   await InvoiceStore.lockAndCreate(vdraft(), BY);
   const inv = await InvoiceStore.markImported(3601, BY);
-  assert.equal(inv.logError, 'Master Job Log: Master Job Log update failed · Order Log: Sign-in token unavailable');
+  assert.equal(inv.logError, 'Master Job Log: Master Job Log update failed · CRM: Sign-in token unavailable');
 });
