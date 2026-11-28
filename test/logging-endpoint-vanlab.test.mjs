@@ -19,10 +19,11 @@ const VAN_H = 'Customer Van';
 const ASSEMBLY_H = 'Kit Level/Assembly Number (Link)';
 
 // Order Log fixture: real layout, header on sheet row 4, data from row 5. Fake names only.
-function orderLogGrid(extraRows = [], header) {
+function orderLogGrid(extraRows = [], header, stamp) {
   const blank = ['', '', '', '', '', '', '', '', ''];
+  const a1 = [stamp === undefined ? new Date().toISOString() : stamp, '', '', '', '', '', '', '', ''];
   return [
-    blank, blank, blank,
+    a1, blank, blank,
     header || ['', ORDERNUM_H, 'Customer', '', VAN_H, ASSEMBLY_H, DELIVERY_H, CRATE_H, INVOICE_H],
     ['', '1213', 'Jane Sample', '', '30 Mercedes Sprinter 170', '3806', 'Ship', 'Yes', ''],
     ['', '#1220', 'Fake Name', '', '13 Ford Transit', '4001', 'Collect', 'No', 3601],
@@ -33,8 +34,10 @@ function orderLogGrid(extraRows = [], header) {
 function fakeSheet(grid, log, hooks = {}) {
   return {
     getDataRange() { return { getValues: () => grid.map(r => r.slice()) }; },
+    appendRow(r) { grid.push(r.slice()); log.push({ append: r.slice() }); },
     getRange(row, col, numRows, numCols) {
       return {
+        setNumberFormat() { return this; },
         setValue(v) { log.push({ row, col, value: v }); },
         getValues() {
           if (hooks.beforeReread) hooks.beforeReread(grid);
@@ -65,13 +68,13 @@ function pricesGrid() {
 }
 
 const OWNER = 'owner-uid';
-// opts: grid, pricesTab (grid | null), orderTab (null = missing), uid, owners, tokenOk, keepPlaceholders
+// opts: grid, invoiced (grid; undefined = no tab), pricesTab (grid | null), orderTab (null = missing), uid, owners, tokenOk, keepPlaceholders
 function load(opts = {}) {
   const { owners = [OWNER], uid = OWNER, tokenOk = true, keepPlaceholders = [] } = opts;
   let src = rawSource.replace('const OWNER_UIDS = [];', 'const OWNER_UIDS = ' + JSON.stringify(owners) + ';');
   const subs = [
     ['PASTE_FIREBASE_API_KEY', 'APIKEY1'],
-    ['PASTE_ORDER_LOG_SPREADSHEET_ID', 'ORDERLOG1'],
+    ['PASTE_FEED_SPREADSHEET_ID', 'FEED1'],
     ['PASTE_COST_SHEET_SPREADSHEET_ID', 'COSTSHEET1'],
   ];
   for (const [from, to] of subs) {
@@ -84,8 +87,11 @@ function load(opts = {}) {
   const hooks = { beforeReread: opts.beforeReread };
   let opens = 0;
   const grid = opts.grid || orderLogGrid();
+  const feedTabs = { 'Order Log': opts.orderTab === null ? null : fakeSheet(grid, writes, hooks) };
+  if (opts.invoiced) feedTabs.Invoiced = fakeSheet(opts.invoiced, writes);
+  const created = [];
   const tabs = {
-    ORDERLOG1: { 'Order Log': opts.orderTab === null ? null : fakeSheet(grid, writes, hooks) },
+    FEED1: feedTabs,
     COSTSHEET1: { 'Tracker prices': opts.pricesTab === null ? null : fakeSheet(opts.pricesTab || pricesGrid(), writes) },
   };
   const sandbox = {
@@ -93,7 +99,10 @@ function load(opts = {}) {
       openById(id) {
         opens++;
         assert.ok(tabs[id], 'unexpected spreadsheet ' + id);
-        return { getSheetByName: name => tabs[id][name] || null };
+        return {
+          getSheetByName: name => tabs[id][name] || null,
+          insertSheet(name) { created.push(name); const g2 = []; tabs[id][name] = fakeSheet(g2, writes); tabs[id][name]._grid = g2; return tabs[id][name]; },
+        };
       },
     },
     LockService: {
@@ -115,7 +124,7 @@ function load(opts = {}) {
   };
   vm.runInNewContext(src, sandbox);
   sandbox.SpreadsheetApp.flush = () => events.push('flush');
-  sandbox._writes = writes; sandbox._events = events; sandbox._opens = () => opens; sandbox._hooks = hooks;
+  sandbox._created = created; sandbox._tabs = tabs; sandbox._writes = writes; sandbox._events = events; sandbox._opens = () => opens; sandbox._hooks = hooks;
   return sandbox;
 }
 
@@ -296,50 +305,117 @@ test('vanlabOrder: not found, two rows, missing orderNum, missing header, missin
   assert.match(t.error, /Order Log tab not found/);
 });
 
-test('vanlabOrder reads only the Order Log, never the cost sheet', () => {
+test('vanlabOrder reads only the Sticker Feed, never the cost sheet or the Order Log', () => {
   const g = load();
   const orig = g.SpreadsheetApp.openById;
-  g.SpreadsheetApp.openById = id => { assert.equal(id, 'ORDERLOG1'); return orig(id); };
+  g.SpreadsheetApp.openById = id => { assert.equal(id, 'FEED1'); return orig(id); };
   assert.equal(g.vanlabOrder({ idToken: 'T', orderNum: '1213' }).ok, true);
 });
 
-// ---------- vanlabSetInvoice ----------
-test('vanlabSetInvoice writes exactly one cell on the right row and column, under the lock', () => {
-  const g = load();
-  const r = plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 }));
-  assert.deepEqual(r, { ok: true, written: true });
-  // order 1213 is grid index 4 => sheet row 5 (header on row 4); GB Invoice # is index 8 => column 9.
-  assert.deepEqual(plain(g._writes), [{ row: 5, col: 9, value: 3627 }]);
-  assert.deepEqual(plain(g._events), ['wait:30000', 'flush', 'release']);
-  assert.equal(g._hooks.rereads, 1);
+// ---------- staleness + blank van ----------
+const STALE_ERR = "The CRM copy is more than 2 hours old — check Entity Store's 15-minute run";
+test('stale feed: A1 old, missing or unparseable refuses both actions, writes nothing', () => {
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000 - 60000).toISOString();
+  for (const stamp of [old, '', 'not a date', null]) {
+    for (const [name, extra] of [['vanlabOrder', {}], ['vanlabSetInvoice', { invoiceNumber: 9950 }]]) {
+      const g = load({ grid: orderLogGrid([], undefined, stamp) });
+      assert.deepEqual(plain(g[name]({ idToken: 'T', orderNum: '1213', ...extra })), { ok: false, error: STALE_ERR }, name + ' ' + stamp);
+      assert.equal(g._writes.length, 0);
+    }
+  }
+  const fresh = new Date(Date.now() - 60 * 60 * 1000);   // a Date object, 1 hour old, is fine
+  assert.equal(load({ grid: orderLogGrid([], undefined, fresh) }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).ok, true);
 });
 
-test('vanlabSetInvoice: a digit string is accepted and written as a number', () => {
+test('vanlabOrder: a blank van comes back with vanKey null, not an error', () => {
+  const grid = orderLogGrid([['', '9901', 'Fake Person', '', '', '5000', 'Ship', 'No', '']]);
+  const r = plain(load({ grid }).vanlabOrder({ idToken: 'T', orderNum: '9901' }));
+  assert.equal(r.ok, true);
+  assert.equal(r.order.vanKey, null);
+  assert.equal(r.order.vanRaw, '');
+});
+
+// ---------- vanlabSetInvoice ----------
+const sendInv = (g, order, n) => plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: order, invoiceNumber: n }));
+const INV_HEAD = ['Time', 'Order', 'Invoice'];
+
+test('vanlabSetInvoice appends one row to Invoiced, creating the tab, under the lock; no Order Log cell written', () => {
+  const g = load();
+  const r = sendInv(g, '1213', 3627);
+  assert.deepEqual(r, { ok: true, written: true });
+  assert.deepEqual(plain(g._created), ['Invoiced']);
+  const grid = g._tabs.FEED1.Invoiced._grid;
+  assert.deepEqual(plain(grid[0]), INV_HEAD);
+  assert.equal(grid.length, 2);
+  assert.ok(!isNaN(Date.parse(grid[1][0])));
+  assert.strictEqual(grid[1][1], '1213');
+  assert.strictEqual(grid[1][2], 3627);
+  assert.ok(!g._writes.some(w => 'row' in w), 'no setValue anywhere');
+  assert.deepEqual(plain(g._events), ['wait:30000', 'flush', 'release']);
+});
+
+test('vanlabSetInvoice: existing Invoiced tab is appended to, not recreated', () => {
+  const g = load({ invoiced: [INV_HEAD, ['2026-11-01T00:00:00.000Z', '9900', 3500]] });
+  assert.deepEqual(sendInv(g, '#1213', '3627'), { ok: true, written: true });
+  assert.deepEqual(plain(g._created), []);
+  const last = g._writes[g._writes.length - 1].append;
+  assert.deepEqual([last[1], last[2]], ['1213', 3627]);
+});
+
+test('vanlabSetInvoice: same number already in U is written:false, nothing appended', () => {
+  const g = load();
+  assert.deepEqual(sendInv(g, '1220', 3601), { ok: true, written: false });
+  assert.equal(g._writes.length, 0);
+  assert.deepEqual(plain(g._created), []);
+});
+
+test('vanlabSetInvoice: same order + number already on Invoiced is written:false', () => {
+  const g = load({ invoiced: [INV_HEAD, ['t', '1213', 3627]] });
+  assert.deepEqual(sendInv(g, '1213', 3627), { ok: true, written: false });
+  assert.equal(g._writes.length, 0);
+});
+
+test('vanlabSetInvoice: a different number in U is a conflict naming that number', () => {
+  const g = load();
+  assert.deepEqual(sendInv(g, '1220', 3700), { ok: false, error: 'The CRM already shows invoice 3601 for this order' });
+  assert.equal(g._writes.length, 0);
+  assert.deepEqual(plain(g._events), ['wait:30000', 'release']);
+});
+
+test('vanlabSetInvoice: a different number on Invoiced is a conflict naming that number', () => {
+  const g = load({ invoiced: [INV_HEAD, ['t', '1213', 3500], ['t', '9900', 3627]] });
+  assert.deepEqual(sendInv(g, '1213', 3627), { ok: false, error: 'The CRM already shows invoice 3500 for this order' });
+  assert.equal(g._writes.length, 0);
+});
+
+test('vanlabSetInvoice: U holding a Date, false, 0 or an error string is a conflict, never appended', () => {
+  for (const cell of [new Date(2026, 10, 1), false, 0, '#REF!']) {
+    const grid = orderLogGrid(); grid[4][8] = cell;
+    const g = load({ grid });
+    const r = sendInv(g, '1213', 3627);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /^The CRM already shows invoice /);
+    assert.equal(g._writes.length, 0);
+  }
+});
+
+test('vanlabSetInvoice: a digit string is accepted and appended as a number', () => {
   const g = load();
   assert.equal(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: '3627' }).written, true);
-  assert.strictEqual(g._writes[0].value, 3627);
-});
-
-test('vanlabSetInvoice: same number writes nothing; other number is a conflict', () => {
-  const g = load();
-  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1220', invoiceNumber: 3601 })), { ok: true, written: false });
-  assert.equal(g._writes.length, 0);
-  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1220', invoiceNumber: 3700 })), { ok: false, error: 'GB Invoice # already holds 3601' });
-  assert.equal(g._writes.length, 0);
-  assert.deepEqual(plain(g._events), ['wait:30000', 'release', 'wait:30000', 'release']);
+  assert.strictEqual(g._writes[g._writes.length - 1].append[2], 3627);
 });
 
 test('vanlabSetInvoice: not found, two rows, bad invoice numbers; lock released on refusal', () => {
   const g = load();
-  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '9999', invoiceNumber: 3627 })), { ok: false, error: 'Order 9999 not found in the Order Log' });
+  assert.deepEqual(sendInv(g, '9999', 3627), { ok: false, error: 'Order 9999 not found in the Order Log' });
   assert.deepEqual(plain(g._events), ['wait:30000', 'release']);
   const dup = orderLogGrid([['', '1213', 'Other Person', '', '30 x', '1', 'Ship', 'Yes', '']]);
   const d = load({ grid: dup });
   assert.match(d.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 }).error, /on 2 rows/);
   assert.equal(d._writes.length, 0);
-  for (const bad of [0, -1, 1000000, 3.5, '3.5', '12a', '', null, undefined, true, NaN, '1e3', ' ']) {
+  for (const bad of [0, -1, 1000000, 3.5, '3.5', '12a', '', null, undefined, true, NaN, '1e3', ' ', '=IMPORTRANGE("x","y")', [3627], { n: 3627 }, '+3627', '-3627']) {
     const h = load();
-    assert.deepEqual(plain(h.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: bad })), { ok: false, error: 'bad invoiceNumber' }, String(bad));
+    assert.deepEqual(sendInv(h, '1213', bad), { ok: false, error: 'bad invoiceNumber' }, String(bad));
     assert.equal(h._writes.length, 0);
   }
   assert.equal(load().vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 999999 }).ok, true);
@@ -348,8 +424,21 @@ test('vanlabSetInvoice: not found, two rows, bad invoice numbers; lock released 
 
 test('vanlabSetInvoice: missing orderNum refused', () => {
   const g = load();
-  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', invoiceNumber: 3627 })), { ok: false, error: 'missing orderNum' });
+  assert.deepEqual(sendInv(g, undefined, 3627), { ok: false, error: 'missing orderNum' });
   assert.equal(g._writes.length, 0);
+});
+
+test('vanlabOrder and vanlabSetInvoice never open the Order Log spreadsheet or write the feed Order Log tab', () => {
+  const g = load();
+  const orig = g.SpreadsheetApp.openById;
+  const opened = [];
+  g.SpreadsheetApp.openById = id => { opened.push(id); return orig(id); };
+  g.vanlabOrder({ idToken: 'T', orderNum: '1213' });
+  g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 });
+  assert.ok(opened.length >= 2);
+  assert.ok(opened.every(id => id === 'FEED1'), opened.join());
+  assert.ok(!rawSource.slice(rawSource.indexOf('function vlReadOrderRows_')).includes('ORDER_LOG_SPREADSHEET_ID'));
+  assert.ok(!g._writes.some(w => 'row' in w));
 });
 
 // ---------- gate, all three actions ----------
@@ -380,8 +469,8 @@ for (const [name, extra] of ACTIONS) {
     assert.equal(g._writes.length, 0);
   });
   if (name !== 'vanlabPrices') {
-    test(name + ': order-log placeholder is not configured', () => {
-      const g = load({ keepPlaceholders: ['PASTE_ORDER_LOG_SPREADSHEET_ID'] });
+    test(name + ': feed placeholder is not configured', () => {
+      const g = load({ keepPlaceholders: ['PASTE_FEED_SPREADSHEET_ID'] });
       assert.match(g[name]({ idToken: 'T', ...extra }).error, /^endpoint not configured/);
     });
   }
@@ -422,28 +511,6 @@ test('header guard tolerates spacing and case in the headers', () => {
   assert.equal(load({ grid: g }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).ok, true);
 });
 
-test('re-read: order moved since the first read means no write', () => {
-  const g = load({ beforeReread: grid => { grid[4][1] = '1999'; } });
-  assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 })), { ok: false, error: 'The Order Log changed while writing — try again' });
-  assert.equal(g._writes.length, 0);
-  assert.deepEqual(plain(g._events), ['wait:30000', 'release']);
-});
-
-test('re-read: cell now holds the same number is written:false; another number is a conflict', () => {
-  const same = load({ beforeReread: grid => { grid[4][8] = 3627; } });
-  assert.deepEqual(plain(same.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 })), { ok: true, written: false });
-  assert.equal(same._writes.length, 0);
-  const other = load({ beforeReread: grid => { grid[4][8] = 3700; } });
-  assert.deepEqual(plain(other.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 })), { ok: false, error: 'GB Invoice # already holds 3700' });
-  assert.equal(other._writes.length, 0);
-});
-
-test('re-read: the row is gone (empty) means no write', () => {
-  const g = load({ beforeReread: grid => { grid[4] = []; } });
-  assert.equal(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 }).error, 'The Order Log changed while writing — try again');
-  assert.equal(g._writes.length, 0);
-});
-
 test('gate refusals never open a spreadsheet', () => {
   for (const [name, extra] of ACTIONS) {
     for (const o of [{ tokenOk: false }, { uid: 'collin-uid' }, { owners: [] }]) {
@@ -465,20 +532,9 @@ test('invoice numbers that are formulas or arrays are refused', () => {
   }
 });
 
-test('a GB Invoice # cell holding a Date, false, 0 or an error string is a conflict, never overwritten', () => {
-  for (const cell of [new Date(2026, 10, 1), false, 0, '#REF!']) {
-    const grid = orderLogGrid(); grid[4][8] = cell;
-    const g = load({ grid });
-    const r = plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: '1213', invoiceNumber: 3627 }));
-    assert.equal(r.ok, false);
-    assert.match(r.error, /^GB Invoice # already holds /);
-    assert.equal(g._writes.length, 0);
-  }
-});
-
 test('doPost routes each action to the gate, not to unknown action', () => {
   let src = rawSource.replace('const OWNER_UIDS = [];', 'const OWNER_UIDS = ["o"];');
-  for (const [from, to] of [['PASTE_TOKEN', 'TOK'], ['PASTE_FIREBASE_API_KEY', 'APIKEY1'], ['PASTE_ORDER_LOG_SPREADSHEET_ID', 'ORDERLOG1'], ['PASTE_COST_SHEET_SPREADSHEET_ID', 'COSTSHEET1']]) {
+  for (const [from, to] of [['PASTE_TOKEN', 'TOK'], ['PASTE_FIREBASE_API_KEY', 'APIKEY1'], ['PASTE_FEED_SPREADSHEET_ID', 'FEED1'], ['PASTE_COST_SHEET_SPREADSHEET_ID', 'COSTSHEET1']]) {
     src = src.replace("'" + from + "'", "'" + to + "'");
   }
   const sandbox = {

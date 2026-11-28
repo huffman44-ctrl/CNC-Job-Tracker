@@ -624,15 +624,25 @@ function jsonOut(obj) {
 }
 
 /**
- * VanLab billing actions (CNC_WebApp ticket 03). Owner-only: the tracker's VanLab bill reads the
- * cost sheet's "Tracker prices" tab (vanlabPrices), one Order Log row (vanlabOrder), and writes
- * the QuickBooks invoice number into ONE Order Log cell (vanlabSetInvoice). Each action checks
- * its constants are pasted, verifies the Firebase ID token, then demands an OWNER_UIDS uid.
+ * VanLab billing actions (CNC_WebApp ticket 03; vanlab-billing-crm ticket 03). Owner-only: the
+ * tracker's VanLab bill reads the cost sheet's "Tracker prices" tab (vanlabPrices) and one order
+ * row of the STICKER FEED's "Order Log" tab (vanlabOrder: the CRM copy Entity Store refreshes every
+ * 15 minutes; refused when A1 is older than FEED_STALE_MS). vanlabSetInvoice never writes the Order
+ * Log or the feed's Order Log tab: it appends [time, order, invoice] to the feed spreadsheet's
+ * "Invoiced" tab, and Entity Store copies that number into the CRM. Each action checks its
+ * constants are pasted, verifies the Firebase ID token, then demands an OWNER_UIDS uid.
  * Never returns the customer name, email or any column not listed below.
- * Everything here is self-contained: paste only these constants and functions into the live script.
+ * To paste into the live script: the constants below (COST_SHEET_SPREADSHEET_ID, TRACKER_PRICES_TAB,
+ * VL_*, INVOICED_TAB, INVOICED_HEADER) and every vl* function, vanlabPrices, vanlabOrder,
+ * vanlabSetInvoice. They also rely on pieces the live script already has: FEED_SPREADSHEET_ID,
+ * FEED_STALE_MS, ORDER_LOG_TAB, ORDER_LOG_HEADER_ROW, FIREBASE_API_KEY, OWNER_UIDS, cellText_,
+ * normalizeOrderId, orderFields_, feedTimeMs_, verifyFirebaseIdToken.
  */
 const COST_SHEET_SPREADSHEET_ID = 'PASTE_COST_SHEET_SPREADSHEET_ID';
 const TRACKER_PRICES_TAB        = 'Tracker prices';
+const INVOICED_TAB    = 'Invoiced';
+const INVOICED_HEADER = ['Time', 'Order', 'Invoice'];
+const VL_STALE_ERROR  = "The CRM copy is more than 2 hours old — check Entity Store's 15-minute run";
 const VL_DELIVERY_HEADER = 'Ship/ Collection/ Install';
 const VL_CRATE_HEADER    = 'Shipping Crate RQD?';
 const VL_INVOICE_HEADER  = 'GB Invoice #';
@@ -769,18 +779,21 @@ function vlOrderFromRow_(row, cols) {
   };
 }
 
-// Reads the Order Log and collects EVERY row for the order. Returns
-// { error } | { sheet, cols, matches: [{ index, row }] } where index is the 0-based grid index.
+// Reads the Sticker Feed's Order Log tab and collects EVERY row for the order. Returns
+// { error } | { ss, sheet, cols, matches: [{ index, row }] } where index is the 0-based grid index.
 function vlReadOrderRows_(wanted) {
-  const sheet = SpreadsheetApp.openById(ORDER_LOG_SPREADSHEET_ID).getSheetByName(ORDER_LOG_TAB);
+  const ss = SpreadsheetApp.openById(FEED_SPREADSHEET_ID);
+  const sheet = ss.getSheetByName(ORDER_LOG_TAB);
   if (!sheet) return { error: 'Order Log tab not found' };
   const values = sheet.getDataRange().getValues();
+  const ms = feedTimeMs_(values.length && values[0] ? values[0][0] : '');
+  if (ms == null || Date.now() - ms > FEED_STALE_MS) return { error: VL_STALE_ERROR };
   const header = values[ORDER_LOG_HEADER_ROW - 1];
   if (!header) return { error: 'Order Log has no header row' };
   const positional = [[1, 'B', VL_ORDERNUM_HEADER], [4, 'E', VL_VAN_HEADER], [5, 'F', VL_ASSEMBLY_HEADER]];
   for (let p = 0; p < positional.length; p++) {
     if (vlNorm_(header[positional[p][0]]) !== vlNorm_(positional[p][2])) {
-      return { error: 'Order Log column ' + positional[p][1] + ' is not "' + positional[p][2] + '" \u2014 the columns have moved' };
+      return { error: 'Order Log column ' + positional[p][1] + ' is not "' + positional[p][2] + '" — the columns have moved' };
     }
   }
   const cols = {};
@@ -798,7 +811,7 @@ function vlReadOrderRows_(wanted) {
     const orderNum = cellText_(values[i][1]);
     if (orderNum && normalizeOrderId(orderNum) === wanted) matches.push({ index: i, row: values[i] });
   }
-  return { sheet: sheet, cols: cols, matches: matches, width: header.length };
+  return { ss: ss, sheet: sheet, cols: cols, matches: matches };
 }
 
 function vanlabPrices(body) {
@@ -814,7 +827,7 @@ function vanlabPrices(body) {
 }
 
 function vanlabOrder(body) {
-  const refused = vlGate_(body, ORDER_LOG_SPREADSHEET_ID);
+  const refused = vlGate_(body, FEED_SPREADSHEET_ID);
   if (refused) return refused;
   const wanted = normalizeOrderId(body.orderNum);
   if (!wanted) return { ok: false, error: 'missing orderNum' };
@@ -826,7 +839,7 @@ function vanlabOrder(body) {
 }
 
 function vanlabSetInvoice(body) {
-  const refused = vlGate_(body, ORDER_LOG_SPREADSHEET_ID);
+  const refused = vlGate_(body, FEED_SPREADSHEET_ID);
   if (refused) return refused;
   const wanted = normalizeOrderId(body.orderNum);
   if (!wanted) return { ok: false, error: 'missing orderNum' };
@@ -841,19 +854,23 @@ function vanlabSetInvoice(body) {
     if (read.error) return { ok: false, error: read.error };
     if (read.matches.length === 0) return { ok: false, error: 'Order ' + wanted + ' not found in the Order Log' };
     if (read.matches.length > 1) return { ok: false, error: 'Order ' + wanted + ' is on ' + read.matches.length + ' rows of the Order Log' };
-    const hit = read.matches[0];
-    const rowNumber = hit.index + 1;   // the grid starts at sheet row 1
-    const first = vlSetDecision_(hit.row[read.cols.invoice], invoice);
-    if (first === 'same') return { ok: true, written: false };
-    if (first === 'conflict') return { ok: false, error: 'GB Invoice # already holds ' + cellText_(hit.row[read.cols.invoice]) };
-    // Re-read just this row: a person may have edited or re-sorted the sheet since the big read.
-    const fresh = read.sheet.getRange(rowNumber, 1, 1, read.width).getValues()[0] || [];
-    if (normalizeOrderId(cellText_(fresh[1])) !== wanted) return { ok: false, error: 'The Order Log changed while writing \u2014 try again' };
-    const have = fresh[read.cols.invoice];
-    const decision = vlSetDecision_(have, invoice);
-    if (decision === 'same') return { ok: true, written: false };
-    if (decision === 'conflict') return { ok: false, error: 'GB Invoice # already holds ' + cellText_(have) };
-    read.sheet.getRange(rowNumber, read.cols.invoice + 1).setValue(invoice);
+    const have = vlSetDecision_(read.matches[0].row[read.cols.invoice], invoice);
+    if (have === 'same') return { ok: true, written: false };
+    if (have === 'conflict') return { ok: false, error: 'The CRM already shows invoice ' + cellText_(read.matches[0].row[read.cols.invoice]) + ' for this order' };
+    // The queue tab: one row per Imported OK. Entity Store copies it into the CRM.
+    let queue = read.ss.getSheetByName(INVOICED_TAB);
+    if (!queue) {
+      queue = read.ss.insertSheet(INVOICED_TAB);
+      queue.getRange('A:B').setNumberFormat('@');   // keep the order number as text
+      queue.appendRow(INVOICED_HEADER);
+    }
+    const rows = queue.getDataRange().getValues();
+    for (let i = 1; i < rows.length; i++) {   // row 0 is the header
+      if (normalizeOrderId(cellText_(rows[i][1])) !== wanted) continue;
+      if (vlSetDecision_(rows[i][2], invoice) === 'same') return { ok: true, written: false };
+      return { ok: false, error: 'The CRM already shows invoice ' + cellText_(rows[i][2]) + ' for this order' };
+    }
+    queue.appendRow([new Date().toISOString(), wanted, invoice]);
     SpreadsheetApp.flush();   // push the write out before the lock is released
     return { ok: true, written: true };
   } finally {
