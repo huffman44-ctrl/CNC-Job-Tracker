@@ -632,17 +632,26 @@ function jsonOut(obj) {
  * "Invoiced" tab, and Entity Store copies that number into the CRM. Each action checks its
  * constants are pasted, verifies the Firebase ID token, then demands an OWNER_UIDS uid.
  * Never returns the customer name, email or any column not listed below.
- * To paste into the live script: the constants below (COST_SHEET_SPREADSHEET_ID, TRACKER_PRICES_TAB,
- * VL_*, INVOICED_TAB, INVOICED_HEADER) and every vl* function, vanlabPrices, vanlabOrder,
- * vanlabSetInvoice. They also rely on pieces the live script already has: FEED_SPREADSHEET_ID,
- * FEED_STALE_MS, ORDER_LOG_TAB, ORDER_LOG_HEADER_ROW, FIREBASE_API_KEY, OWNER_UIDS, cellText_,
- * normalizeOrderId, orderFields_, feedTimeMs_, verifyFirebaseIdToken.
+ * Order numbers are compared as plain digits (vlOrderDigits_: "#", "VL-" and leading zeros dropped;
+ * anything else never matches), the same way Entity Store matches an Invoiced row to a CRM order.
+ * To paste into the live script (never the whole repo file):
+ *   1. every constant below (COST_SHEET_SPREADSHEET_ID with the real id, TRACKER_PRICES_TAB,
+ *      INVOICED_TAB, INVOICED_HEADER, every VL_*) and every vl* function, vanlabPrices, vanlabOrder,
+ *      vanlabSetInvoice;
+ *   2. the three "body.action === 'vanlab…'" lines in doPost;
+ *   3. the owner uids in OWNER_UIDS (empty = nobody). If ALLOWED_UIDS is not empty an owner must
+ *      be on that list too, or verifyFirebaseIdToken turns them away before the owner check.
+ * They rely on pieces the live script already has: FEED_SPREADSHEET_ID, FEED_STALE_MS, ORDER_LOG_TAB,
+ * ORDER_LOG_HEADER_ROW, FIREBASE_API_KEY, OWNER_UIDS, ALLOWED_UIDS, cellText_, orderFields_,
+ * parseVanKey, feedTimeMs_, verifyFirebaseIdToken.
  */
 const COST_SHEET_SPREADSHEET_ID = 'PASTE_COST_SHEET_SPREADSHEET_ID';
 const TRACKER_PRICES_TAB        = 'Tracker prices';
 const INVOICED_TAB    = 'Invoiced';
 const INVOICED_HEADER = ['Time', 'Order', 'Invoice'];
 const VL_STALE_ERROR  = "The CRM copy is more than 2 hours old — check Entity Store's 15-minute run";
+// A feed time further ahead of now than this is not a real "just written": refuse it like a stale one.
+const VL_FUTURE_SLACK_MS = 5 * 60 * 1000;
 const VL_DELIVERY_HEADER = 'Ship/ Collection/ Install';
 const VL_CRATE_HEADER    = 'Shipping Crate RQD?';
 const VL_INVOICE_HEADER  = 'GB Invoice #';
@@ -661,6 +670,15 @@ function vlGate_(body, sheetId) {
   if (!auth.ok) return auth;
   if (OWNER_UIDS.indexOf(auth.uid) === -1) return { ok: false, error: 'owner only' };
   return null;
+}
+
+// An order number as plain digits with no leading zeros, or '' when it is not one. Accepts "#1213",
+// "VL-01213", 1213. Text that is not digits ("12a", "=1+1", 12.5) is '' and so never matches a row
+// and is never written to the Invoiced tab.
+function vlOrderDigits_(v) {
+  if (v != null && typeof v === 'object') return '';
+  const m = cellText_(v).replace(/^#/, '').replace(/^vl-/i, '').match(/^\d{1,10}$/);
+  return m ? m[0].replace(/^0+/, '') : '';
 }
 
 // Header / label compare key: text, all whitespace removed, lower case.
@@ -787,7 +805,8 @@ function vlReadOrderRows_(wanted) {
   if (!sheet) return { error: 'Order Log tab not found' };
   const values = sheet.getDataRange().getValues();
   const ms = feedTimeMs_(values.length && values[0] ? values[0][0] : '');
-  if (ms == null || Date.now() - ms > FEED_STALE_MS) return { error: VL_STALE_ERROR };
+  const age = ms == null ? null : Date.now() - ms;
+  if (age == null || age > FEED_STALE_MS || age < -VL_FUTURE_SLACK_MS) return { error: VL_STALE_ERROR };
   const header = values[ORDER_LOG_HEADER_ROW - 1];
   if (!header) return { error: 'Order Log has no header row' };
   const positional = [[1, 'B', VL_ORDERNUM_HEADER], [4, 'E', VL_VAN_HEADER], [5, 'F', VL_ASSEMBLY_HEADER]];
@@ -808,8 +827,7 @@ function vlReadOrderRows_(wanted) {
   }
   const matches = [];
   for (let i = ORDER_LOG_HEADER_ROW; i < values.length; i++) {
-    const orderNum = cellText_(values[i][1]);
-    if (orderNum && normalizeOrderId(orderNum) === wanted) matches.push({ index: i, row: values[i] });
+    if (vlOrderDigits_(values[i][1]) === wanted) matches.push({ index: i, row: values[i] });
   }
   return { ss: ss, sheet: sheet, cols: cols, matches: matches };
 }
@@ -829,8 +847,9 @@ function vanlabPrices(body) {
 function vanlabOrder(body) {
   const refused = vlGate_(body, FEED_SPREADSHEET_ID);
   if (refused) return refused;
-  const wanted = normalizeOrderId(body.orderNum);
-  if (!wanted) return { ok: false, error: 'missing orderNum' };
+  if (!cellText_(body.orderNum)) return { ok: false, error: 'missing orderNum' };
+  const wanted = vlOrderDigits_(body.orderNum);
+  if (!wanted) return { ok: true, notFound: true };   // every CRM order number is digits
   const read = vlReadOrderRows_(wanted);
   if (read.error) return { ok: false, error: read.error };
   if (read.matches.length === 0) return { ok: true, notFound: true };
@@ -841,8 +860,9 @@ function vanlabOrder(body) {
 function vanlabSetInvoice(body) {
   const refused = vlGate_(body, FEED_SPREADSHEET_ID);
   if (refused) return refused;
-  const wanted = normalizeOrderId(body.orderNum);
-  if (!wanted) return { ok: false, error: 'missing orderNum' };
+  if (!cellText_(body.orderNum)) return { ok: false, error: 'missing orderNum' };
+  const wanted = vlOrderDigits_(body.orderNum);
+  if (!wanted) return { ok: false, error: 'bad orderNum' };
   const raw = body.invoiceNumber;
   const text = typeof raw === 'number' ? String(raw) : (typeof raw === 'string' ? raw.trim() : '');
   const invoice = /^\d{1,6}$/.test(text) ? Number(text) : 0;
@@ -860,16 +880,32 @@ function vanlabSetInvoice(body) {
     // The queue tab: one row per Imported OK. Entity Store copies it into the CRM.
     let queue = read.ss.getSheetByName(INVOICED_TAB);
     if (!queue) {
-      queue = read.ss.insertSheet(INVOICED_TAB);
-      queue.getRange('A:B').setNumberFormat('@');   // keep the order number as text
+      queue = read.ss.insertSheet(INVOICED_TAB);   // the header goes on below (blank tab)
+    }
+    let rows = queue.getDataRange().getValues();
+    const blankTab = rows.every(function (r) { return r.every(function (c) { return cellText_(c) === ''; }); });
+    if (blankTab) {   // a tab made by hand, or one whose header write failed: never put data on line 1
+      queue.getRange('A:B').setNumberFormat('@');
       queue.appendRow(INVOICED_HEADER);
+      rows = [INVOICED_HEADER];
     }
-    const rows = queue.getDataRange().getValues();
+    for (let c = 0; c < INVOICED_HEADER.length; c++) {
+      if (vlNorm_(rows[0][c]) !== vlNorm_(INVOICED_HEADER[c])) {
+        return { ok: false, error: 'The Invoiced tab of the CRM copy does not start Time | Order | Invoice — fix it by hand' };
+      }
+    }
+    // Read EVERY row for this order before deciding: one row with another number refuses, even
+    // when a row with this number sits above it.
+    let already = false;
     for (let i = 1; i < rows.length; i++) {   // row 0 is the header
-      if (normalizeOrderId(cellText_(rows[i][1])) !== wanted) continue;
-      if (vlSetDecision_(rows[i][2], invoice) === 'same') return { ok: true, written: false };
-      return { ok: false, error: 'The CRM already shows invoice ' + cellText_(rows[i][2]) + ' for this order' };
+      if (vlOrderDigits_(rows[i][1]) !== wanted) continue;
+      const d = vlSetDecision_(rows[i][2], invoice);
+      if (d === 'conflict') return { ok: false, error: 'The CRM already shows invoice ' + cellText_(rows[i][2]) + ' for this order' };
+      if (d === 'write') return { ok: false, error: 'The Invoiced tab of the CRM copy has a row for order ' + wanted + ' with no invoice number — fix it by hand' };
+      already = true;
     }
+    if (already) return { ok: true, written: false };
+    // Formula-proof: an ISO time, digits only (text column), and a real number.
     queue.appendRow([new Date().toISOString(), wanted, invoice]);
     SpreadsheetApp.flush();   // push the write out before the lock is released
     return { ok: true, written: true };

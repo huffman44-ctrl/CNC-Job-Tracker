@@ -548,3 +548,119 @@ test('doPost routes each action to the gate, not to unknown action', () => {
     assert.deepEqual(JSON.parse(out.text), { ok: false, error: 'sign-in rejected' }, a);
   }
 });
+
+// ---------- ticket 03 Fable review ----------
+test('vlOrderDigits_: plain digits only, "#" / "VL-" / leading zeros dropped, anything else is empty', () => {
+  const g = load();
+  for (const v of ['9901', ' 9901 ', '#9901', '09901', 'VL-09901', 'vl-9901', '#VL-9901', 9901]) assert.equal(g.vlOrderDigits_(v), '9901', String(v));
+  for (const v of ['', null, undefined, '0', '000', '9901.0', 9901.5, '99 01', '9901a', '=9901', '+9901', '-9901', '@9901', '1e3', {}, [], true, '12345678901']) {
+    assert.equal(g.vlOrderDigits_(v), '', String(v));
+  }
+});
+
+test('order numbers match by number: a zero-padded feed row is found and queued as plain digits', () => {
+  const grid = orderLogGrid([['', '09901', 'Fake Person', '', '30 Sprinter', '5000', 'Ship', 'No', '']]);
+  const g = load({ grid });
+  assert.equal(plain(g.vanlabOrder({ idToken: 'T', orderNum: '9901' })).order.assembly, '5000');
+  assert.deepEqual(sendInv(g, 'VL-9901', 9950), { ok: true, written: true });
+  const row = g._tabs.FEED1.Invoiced._grid[1];
+  assert.strictEqual(row[1], '9901');
+  assert.strictEqual(row[2], 9950);
+});
+
+test('the same order number written two ways is two rows, refused by both actions', () => {
+  const grid = orderLogGrid([
+    ['', '9901', 'Fake Person', '', '30 Sprinter', '5000', 'Ship', 'No', ''],
+    ['', '09901', 'Other Person', '', '13 Transit', '5001', 'Install', 'No', ''],
+  ]);
+  const g = load({ grid });
+  assert.match(g.vanlabOrder({ idToken: 'T', orderNum: '9901' }).error, /on 2 rows/);
+  assert.match(g.vanlabSetInvoice({ idToken: 'T', orderNum: '9901', invoiceNumber: 9950 }).error, /on 2 rows/);
+  assert.equal(g._writes.length, 0);
+});
+
+test('an order number that is not plain digits never matches and never queues', () => {
+  const grid = orderLogGrid([['', '=1+1', 'Fake Person', '', '30 Sprinter', '5000', 'Ship', 'No', ''], ['', '9901a', 'Fake Two', '', '30 Sprinter', '5000', 'Ship', 'No', '']]);
+  for (const bad of ['=1+1', '9901a', '+9901', '@x', '99.5', {}, ['x']]) {
+    const g = load({ grid });
+    assert.deepEqual(plain(g.vanlabSetInvoice({ idToken: 'T', orderNum: bad, invoiceNumber: 9950 })), { ok: false, error: 'bad orderNum' }, String(bad));
+    assert.deepEqual(plain(g.vanlabOrder({ idToken: 'T', orderNum: bad })), { ok: true, notFound: true }, String(bad));
+    assert.equal(g._writes.length, 0);
+    assert.deepEqual(plain(g._events), []);
+  }
+});
+
+test('Invoiced: any row for the order with a different number refuses, whichever comes first', () => {
+  for (const rows of [[['t', '1213', 3627], ['t', '1213', 3500]], [['t', '1213', 3500], ['t', '1213', 3627]]]) {
+    const g = load({ invoiced: [INV_HEAD, ...rows] });
+    assert.deepEqual(sendInv(g, '1213', 3627), { ok: false, error: 'The CRM already shows invoice 3500 for this order' });
+    assert.equal(g._writes.length, 0);
+  }
+});
+
+test('Invoiced: the order cell is matched by number ("01213", "#1213", 1213)', () => {
+  for (const cell of ['01213', '#1213', 1213, 'VL-1213']) {
+    const g = load({ invoiced: [INV_HEAD, ['t', cell, 3500]] });
+    assert.equal(sendInv(g, '1213', 3627).ok, false, String(cell));
+    assert.equal(g._writes.length, 0);
+    const same = load({ invoiced: [INV_HEAD, ['t', cell, 3627]] });
+    assert.deepEqual(sendInv(same, '1213', 3627), { ok: true, written: false });
+  }
+});
+
+test('Invoiced: a row for the order with no invoice number is refused, not appended past', () => {
+  const g = load({ invoiced: [INV_HEAD, ['t', '1213', '']] });
+  const r = sendInv(g, '1213', 3627);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /Invoiced tab/);
+  assert.equal(g._writes.length, 0);
+});
+
+test('Invoiced: a tab whose header is not Time | Order | Invoice is refused', () => {
+  for (const head of [['Order', 'Time', 'Invoice'], ['Time', 'Order'], ['Time', 'Order', 'Invoice #']]) {
+    const g = load({ invoiced: [head, ['t', '9900', 3500]] });
+    const r = sendInv(g, '1213', 3627);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Invoiced tab/);
+    assert.equal(g._writes.length, 0);
+  }
+});
+
+test('Invoiced: an empty tab gets its header before the row (never a data row on line 1)', () => {
+  for (const empty of [[], [['']]]) {
+    const inv = empty.map(r => r.slice());
+    const g = load({ invoiced: inv });
+    assert.deepEqual(sendInv(g, '1213', 3627), { ok: true, written: true });
+    const appended = g._writes.filter(w => w.append).map(w => plain(w.append));
+    assert.deepEqual(appended[0], INV_HEAD);
+    assert.deepEqual(appended[1].slice(1), ['1213', 3627]);
+    assert.equal(appended.length, 2);
+  }
+});
+
+test('a feed time in the future is not trusted (refused like a stale one); a small clock skew is fine', () => {
+  const far = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  for (const [name, extra] of [['vanlabOrder', {}], ['vanlabSetInvoice', { invoiceNumber: 9950 }]]) {
+    const g = load({ grid: orderLogGrid([], undefined, far) });
+    assert.deepEqual(plain(g[name]({ idToken: 'T', orderNum: '1213', ...extra })), { ok: false, error: STALE_ERR });
+    assert.equal(g._writes.length, 0);
+  }
+  const near = new Date(Date.now() + 60 * 1000);
+  assert.equal(load({ grid: orderLogGrid([], undefined, near) }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).ok, true);
+  assert.equal(load({ grid: orderLogGrid([], undefined, 46000) }).vanlabOrder({ idToken: 'T', orderNum: '1213' }).ok, false);
+});
+
+test('every value appended to Invoiced is formula-proof: ISO time, digit-only order, a number', () => {
+  const g = load();
+  sendInv(g, '#01213', '3627');
+  const data = g._writes.filter(w => w.append).map(w => w.append).pop();
+  assert.match(data[0], /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+  assert.match(data[1], /^[1-9]\d*$/);
+  assert.strictEqual(typeof data[2], 'number');
+  assert.equal(data.length, 3);
+});
+
+test('the paste list names every helper and the doPost lines', () => {
+  const head = rawSource.slice(rawSource.indexOf('VanLab billing actions'), rawSource.indexOf('const COST_SHEET_SPREADSHEET_ID'));
+  for (const word of ['doPost', 'parseVanKey', 'feedTimeMs_', 'FEED_SPREADSHEET_ID', 'OWNER_UIDS', 'ALLOWED_UIDS']) assert.ok(head.includes(word), word);
+});
