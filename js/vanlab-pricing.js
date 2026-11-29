@@ -108,13 +108,34 @@ const VanlabPricing = (() => {
   reg('vanlabLabor', l => (f(l).install ? 'Sanding, Packaging' : 'Sanding, Packaging, Crate build, Crate feet'), ITEM_LABOR);
   reg('vanlabRecam', () => 'Re-CAM', ITEM_DESIGN);
   reg('vanlabRecut', () => 'Recut', ITEM_CNC);
+  // A minus custom line is a credit to VanLab: its QuickBooks text says so, so a typed minus can't hide (2026-11-29).
+  const sayCredit = (text, amount) => (amount < 0 && !/^credits?\b/i.test(text) ? `Credit - ${text}` : text);
   IL.register('vanlabCustom', {
-    describe: l => String(f(l).description || '').trim(),
+    describe: l => sayCredit(String(f(l).description || '').trim(), l.amount),
     qbItem: l => f(l).qbItem,
     taxable: () => 'N',
   });
 
-  return { priceOrder, CUSTOMER_NAME, QB_ITEMS };
+  // Display flags for a priced or finalized line: 'credit' (a minus custom line), 'zero' (a $0 custom line), else null.
+  // Never refuses anything — priceOrder above decides what is allowed.
+  function lineFlag(line) {
+    if (!line || line.type !== 'vanlabCustom' || !isNum(line.amount)) return null;
+    return line.amount < 0 ? 'credit' : line.amount === 0 ? 'zero' : null;
+  }
+  // The credits on a bill, as a plus number (0 when none) — for the "check it's meant" line.
+  function creditTotal(lines) {
+    const minus = (Array.isArray(lines) ? lines : []).filter(l => lineFlag(l) === 'credit').reduce((a, l) => a + l.amount, 0);
+    return minus < 0 ? P.round2(-minus) : 0;
+  }
+
+  // The same flag for an unpriced extra (the add-a-line list), by the amount it will price at — so a tiny minus
+  // rate that rounds to $0 reads "$0 line" here too, like its priced line.
+  function extraFlag(x) {
+    if (!x || x.kind !== 'custom' || !isNum(x.quantity) || !isNum(x.rate)) return null;
+    return lineFlag({ type: 'vanlabCustom', amount: P.round2(x.quantity * x.rate) || 0 });
+  }
+
+  return { priceOrder, lineFlag, extraFlag, creditTotal, CUSTOMER_NAME, QB_ITEMS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = VanlabPricing;

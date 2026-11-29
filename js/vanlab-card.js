@@ -46,6 +46,19 @@ const VanlabCard = (() => {
       <button type="button" class="btn btn-outline btn-sm" data-act="vl-form-cancel">Cancel</button></div>`;
   }
 
+  // Credit / $0 flags (display only; VanlabPricing.priceOrder decides what is allowed). A credit is a minus custom
+  // line — allowed, since credits to VanLab happen — so it is labelled loudly in case the minus was a typo.
+  const CREDIT_TAG = '<span class="vl-flag vl-flag--credit">Credit</span>';
+  const ZERO_TAG = '<span class="vl-flag vl-flag--zero">$0 line</span>';
+  const extraFlag = x => VPR.extraFlag(x);
+  // "This bill has a credit of $X — check it's meant." as a table row ('tr') or a div; '' when the bill has no credit.
+  function creditNoteHtml(lines, as) {
+    const c = VPR.creditTotal(lines);
+    if (!(c > 0)) return '';
+    const text = esc(`This bill has a credit of ${fmtMoney(c)} — check it's meant.`);
+    return as === 'tr' ? `<tr class="vl-credit-note"><td colspan="3">${text}</td></tr>` : `<p class="vl-credit-note">${text}</p>`;
+  }
+
   function extraText(x) {
     if (!x) return '';
     if (x.kind === 'recam') return `Re-CAM · ${x.hours} h`;
@@ -61,8 +74,9 @@ const VanlabCard = (() => {
       let lines = null;
       try { lines = IL.finalize(row, {}); } catch (e) { table = `<p class="billing-row-error">${esc(e.message || String(e))}</p>`; }
       if (lines) {
-        table = `<table class="vl-table"><tbody>${lines.map(l => `<tr><td>${esc(l.description)}</td><td class="vl-num">${esc(`${l.quantity} × ${fmtMoney(l.rate)}`)}</td><td class="vl-num">${esc(fmtMoney(l.amount))}</td></tr>`).join('')}
-          <tr class="vl-total"><td>Total</td><td></td><td class="vl-num">${esc(fmtMoney(row.total))}</td></tr></tbody></table>`;
+        const note = creditNoteHtml(lines, 'tr');
+        table = `<table class="vl-table"><tbody>${lines.map(l => { const fl = VPR.lineFlag(l); return `<tr${fl === 'credit' ? ' class="vl-credit"' : ''}><td>${esc(l.description)}${fl === 'zero' ? ` ${ZERO_TAG}` : ''}</td><td class="vl-num">${esc(`${l.quantity} × ${fmtMoney(l.rate)}`)}</td><td class="vl-num">${esc(fmtMoney(l.amount))}</td></tr>`; }).join('')}
+          ${note}<tr class="vl-total"><td>Total</td><td></td><td class="vl-num">${esc(fmtMoney(row.total))}</td></tr></tbody></table>`;
       }
     }
     const conflict = row.deliveryConflict ? `<p class="billing-row-error">${esc(row.deliveryConflict)}</p>` : '';
@@ -71,7 +85,7 @@ const VanlabCard = (() => {
     const sheets = `<div class="vl-sheets">${(row.sheets || []).map(s =>
       `<label class="vl-sheet"><input type="checkbox" data-act="vl-crate" data-order="${order}" data-file="${esc(s.fileKey)}"${s.crate ? ' checked' : ''}> ${esc(s.sheetLabel || s.fileKey)} <span class="vl-sheet-tag">crate sheet</span></label>`).join('')}</div>`;
     const extras = (row.extras || []).length
-      ? `<ul class="vl-extras">${row.extras.map((x, i) => `<li>${esc(extraText(x))} <button type="button" class="btn btn-outline btn-sm" data-act="vl-remove" data-order="${order}" data-index="${i}" aria-label="Remove this line">×</button></li>`).join('')}</ul>` : '';
+      ? `<ul class="vl-extras">${row.extras.map((x, i) => `<li${extraFlag(x) === 'credit' ? ' class="vl-credit"' : ''}>${extraFlag(x) === 'credit' ? `${CREDIT_TAG} ` : ''}${esc(extraText(x))}${extraFlag(x) === 'zero' ? ` ${ZERO_TAG}` : ''} <button type="button" class="btn btn-outline btn-sm" data-act="vl-remove" data-order="${order}" data-index="${i}" aria-label="Remove this line">×</button></li>`).join('')}</ul>` : '';
     const adders = ['recam', 'recut', 'custom'].map(k =>
       `<button type="button" class="btn btn-outline btn-sm" data-act="vl-form" data-order="${order}" data-kind="${k}">${FORM_TITLES[k]}</button>`).join(' ');
     const form = ui.form && String(ui.form.order) === String(row.orderNum) ? formHtml(row, ui.form) : '';

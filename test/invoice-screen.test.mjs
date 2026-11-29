@@ -158,3 +158,37 @@ test('attemptDownload: same total but different line wording -> changed, no lock
   });
   assert.equal(ok.kind, 'locked'); assert.equal(locked, 1);
 });
+
+/* ── Credit / $0 labels on the VanLab draft (2026-11-29) ── */
+test('VanLab draft: credit line red, $0 line flagged, credit note above the total', () => {
+  globalThis.VanlabPricing = require('../js/vanlab-pricing.js');
+  const lines = [
+    { type: 'vanlabKit', description: 'Cut Sprinter Kit - Order 1213', amount: 1875 },
+    { type: 'vanlabCustom', description: 'Credit - Returned hinges', amount: -40 },
+    { type: 'vanlabCustom', description: 'Free sample', amount: 0 },
+  ];
+  const view = { kind: 'vanlab', customerName: 'Fakevan Holdings', sheetCount: 1, total: 1835, lines,
+    breakdown: lines.map(l => ({ label: l.description, amount: l.amount })) };
+  const html = IS.leftHtml(view);
+  assert.match(html, /<div class="invoice-row vl-credit"><span>Credit - Returned hinges<\/span><span class="invoice-amt">−\$40<\/span>/);
+  assert.match(html, /Free sample <span class="vl-flag vl-flag--zero">\$0 line<\/span>/);
+  const note = html.indexOf("This bill has a credit of $40 — check it's meant.");
+  assert.ok(note > 0 && note < html.indexOf('invoice-row--total'));
+  const prev = lines.map(IS.previewLineHtml).join('');
+  assert.match(prev, /invoice-preview-line vl-credit/);
+  assert.match(prev, /\$0 line/);
+});
+
+test('studio draft: never flagged (only VanLab custom lines are)', () => {
+  const view = { customerName: 'Harbor Lane Pictures', sheetCount: 2, total: 10, lines: [],
+    breakdown: [{ label: 'CNC cutting', amount: 10 }, { label: 'Odd', amount: -1 }] };
+  const html = IS.leftHtml(view);
+  assert.ok(!html.includes('vl-credit') && !html.includes('has a credit'));
+});
+
+test('locked VanLab invoice: stored lines carry the same flags', () => {
+  const lines = [{ type: 'vanlabKit', description: 'Kit', amount: 100 }, { type: 'vanlabCustom', description: 'Credit - X', amount: -5 }];
+  const html = IS.leftHtml(IS.fromInvoice({ kind: 'vanlab', customerName: 'Fakevan Holdings', breakdown: [], lines, total: 95, sheetKeys: ['a'] }, 3700));
+  assert.match(html, /invoice-row vl-credit/);
+  assert.ok(html.includes('credit of $5'));
+});

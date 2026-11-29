@@ -405,3 +405,34 @@ test('a slow old lookup never overwrites a newer one (checkAgain mid-flight)', a
   gates[0]('old'); await first;
   assert.equal(c.orders['1'].tag, 'new');
 });
+
+/* ── Credit / $0 labels (2026-11-29) ── */
+const credit = (o = {}) => ({ kind: 'custom', description: 'Returned hinges', qbItem: 'Materials', quantity: 1, rate: -40, ...o });
+
+test('credit: the open order shows the credit line in red with a note above Total', () => {
+  const html = VanlabCard.cardHtml(card([readyRow({ extras: [credit()] })]), UI({ openOrder: '1213' }));
+  assert.match(html, /<tr class="vl-credit"><td>Credit - Returned hinges<\/td>/);
+  assert.ok(has(html, '−$40'));
+  const note = html.indexOf('This bill has a credit of $40 — check it\'s meant.');
+  assert.ok(note > 0, 'credit note shown');
+  assert.ok(note < html.indexOf('>Total<'), 'note sits above the total');
+});
+
+test('credit: the extra-lines list tags the minus line Credit', () => {
+  const html = VanlabCard.cardHtml(card([readyRow({ extras: [credit()] })]), UI({ openOrder: '1213' }));
+  assert.match(html, /<li class="vl-credit"><span class="vl-flag vl-flag--credit">Credit<\/span>/);
+});
+
+test('$0 line: gently flagged, not blocked', () => {
+  const html = VanlabCard.cardHtml(card([readyRow({ extras: [credit({ description: 'Free sample', rate: 0 })] })]), UI({ openOrder: '1213' }));
+  assert.ok(has(html, '<span class="vl-flag vl-flag--zero">$0 line</span>'));
+  assert.ok(!has(html, 'has a credit'));
+  assert.ok(billBtn(html) && !billDisabled(html));
+});
+
+test('no credit, no zero: no flags, no note', () => {
+  const html = VanlabCard.cardHtml(card([readyRow({ extras: [credit({ rate: 40 })] })]), UI({ openOrder: '1213' }));
+  assert.ok(!has(html, 'vl-flag'));
+  assert.ok(!has(html, 'vl-credit'));
+  assert.ok(!has(html, 'has a credit'));
+});

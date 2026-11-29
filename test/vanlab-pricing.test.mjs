@@ -218,3 +218,73 @@ test('cost-sheet prices with fractions of a cent are rounded to cents before the
   assert.equal(r.lines.find(l => l.type === 'vanlabKit').rate, 125);
   r.lines.forEach(l => assert.equal(Math.round(l.rate * 100) / 100, l.rate, l.type + ' rate has at most 2 decimals'));
 });
+
+/* ── Credit / $0 labels (2026-11-29): words only; the money and the refusals above are unchanged ── */
+const customLine = (o = {}) => ({ kind: 'custom', description: 'Returned hinges', qbItem: 'Materials', quantity: 1, rate: -40, ...o });
+const finalOf = extras => {
+  const r = VanlabPricing.priceOrder(order({ extras }));
+  return { r, lines: InvoiceLines.finalize(r, {}) };
+};
+
+test('credit label: a minus custom line reads "Credit - …" in the QuickBooks text; money unchanged', () => {
+  const { r, lines } = finalOf([customLine()]);
+  const l = lines[lines.length - 1];
+  assert.equal(l.description, 'Credit - Returned hinges');
+  assert.equal(l.amount, -40);
+  assert.equal(l.rate, -40);
+  assert.equal(r.total, Pricing.round2(3228.28 - 40));
+  const csv = InvoiceLines.buildQuickBooksCsv({ number: 3700, customerName: VanlabPricing.CUSTOMER_NAME, invoiceDate: '2026-11-29', dueDate: '2026-11-29', lines });
+  assert.match(csv, /Materials,Credit - Returned hinges,1,-40,-40,N/);
+});
+
+test('credit label: a description that already says credit is not doubled', () => {
+  for (const d of ['Credit', 'credit for scratched panel', 'CREDIT - damage']) {
+    const { lines } = finalOf([customLine({ description: d })]);
+    assert.equal(lines[lines.length - 1].description, d);
+  }
+  // "Creditor" is not the word credit.
+  const { lines } = finalOf([customLine({ description: 'Creditor fee' })]);
+  assert.equal(lines[lines.length - 1].description, 'Credit - Creditor fee');
+});
+
+test('credit label: plus and $0 custom lines keep their words exactly', () => {
+  const { lines } = finalOf([customLine({ rate: 40 }), customLine({ description: 'Free sample', rate: 0 })]);
+  assert.equal(lines[lines.length - 2].description, 'Returned hinges');
+  assert.equal(lines[lines.length - 1].description, 'Free sample');
+});
+
+test('lineFlag: credit for a minus custom line, zero for a $0 custom line, null otherwise', () => {
+  const { r, lines } = finalOf([customLine(), customLine({ rate: 0 }), customLine({ rate: 5 }), { kind: 'recam', hours: 1 }]);
+  const flags = lines.map(VanlabPricing.lineFlag);
+  assert.deepEqual(flags.slice(-4), ['credit', 'zero', null, null]);
+  assert.ok(flags.slice(0, -4).every(f => f === null));
+  // works on priced lines too (same type + amount), and on junk
+  assert.deepEqual(r.lines.map(VanlabPricing.lineFlag), flags);
+  for (const junk of [null, undefined, {}, { type: 'cutSheets', amount: -5 }]) assert.equal(VanlabPricing.lineFlag(junk), null);
+});
+
+test('creditTotal: the credits on a bill as a plus number; 0 when none', () => {
+  assert.equal(VanlabPricing.creditTotal(finalOf([]).lines), 0);
+  assert.equal(VanlabPricing.creditTotal(finalOf([customLine({ rate: 0 })]).lines), 0);
+  assert.equal(VanlabPricing.creditTotal(finalOf([customLine({ rate: -0.1 }), customLine({ rate: -0.2 }), customLine({ rate: 9 })]).lines), 0.3);
+  assert.equal(VanlabPricing.creditTotal(finalOf([customLine({ quantity: 2, rate: -12.5 })]).lines), 25);
+  assert.equal(VanlabPricing.creditTotal(null), 0);
+});
+
+test('review: "Credits …" is not doubled either', () => {
+  const { lines } = finalOf([customLine({ description: 'Credits for damage' })]);
+  assert.equal(lines[lines.length - 1].description, 'Credits for damage');
+});
+
+test('review: a tiny minus rate that prices to $0 reads "$0 line" everywhere, never Credit', () => {
+  const x = customLine({ quantity: 0.25, rate: -0.01 });
+  const { lines } = finalOf([x]);
+  const l = lines[lines.length - 1];
+  assert.equal(VanlabPricing.lineFlag(l), 'zero');
+  assert.equal(l.description, 'Returned hinges');
+  assert.equal(VanlabPricing.extraFlag(x), 'zero');
+  assert.equal(VanlabPricing.extraFlag(customLine()), 'credit');
+  assert.equal(VanlabPricing.extraFlag(customLine({ rate: 0 })), 'zero');
+  assert.equal(VanlabPricing.extraFlag(customLine({ rate: 3 })), null);
+  for (const junk of [null, { kind: 'recam', hours: 1 }, { kind: 'custom', quantity: 1 }]) assert.equal(VanlabPricing.extraFlag(junk), null);
+});

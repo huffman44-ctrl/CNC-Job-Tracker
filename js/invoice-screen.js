@@ -365,11 +365,26 @@ const InvoiceScreen = (() => {
     return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  // Credit / $0 flags on a VanLab bill (display only — VanlabPricing decides what is allowed): a minus custom line is a
+  // credit to VanLab, shown in red, with one "check it's meant" line above the total; a $0 custom line gets a tag.
+  const ZERO_TAG = '<span class="vl-flag vl-flag--zero">$0 line</span>';
+  const vanlabFlag = l => (typeof VanlabPricing !== 'undefined' ? VanlabPricing.lineFlag(l) : null);
+  const isVanlabView = view => !!view && (view.kind === 'vanlab' || !!(view.stored && view.stored.kind === 'vanlab'));
+  function flaggedLine(cls, label, amount, flag) {
+    return `<div class="${cls}${flag === 'credit' ? ' vl-credit' : ''}"><span>${esc(label)}${flag === 'zero' ? ` ${ZERO_TAG}` : ''}</span><span class="invoice-amt">${esc(fmtMoney(amount))}</span></div>`;
+  }
+  const previewLineHtml = l => flaggedLine('invoice-preview-line', l.description, l.amount, vanlabFlag(l));
+
   function leftHtml(view) {
     if (view.error) return `<p class="billing-note billing-note--error">${esc(view.error)}</p>`;
-    const rows = (view.breakdown || []).map(r => `<div class="invoice-row"><span>${esc(r.label)}</span><span class="invoice-amt">${esc(fmtMoney(r.amount))}</span></div>`).join('');
+    const vl = isVanlabView(view);
+    // A VanLab bill's breakdown IS its lines; read the lines so each one carries its type for the flags.
+    const items = vl ? (view.lines || []).map(l => ({ label: l.description, amount: l.amount, flag: vanlabFlag(l) })) : (view.breakdown || []);
+    const rows = items.map(r => flaggedLine('invoice-row', r.label, r.amount, r.flag)).join('');
+    const credit = vl && typeof VanlabPricing !== 'undefined' ? VanlabPricing.creditTotal(view.lines) : 0;
+    const note = credit > 0 ? `<p class="vl-credit-note">${esc(`This bill has a credit of ${fmtMoney(credit)} — check it's meant.`)}</p>` : '';
     const sub = view.sheetCount ? plural(view.sheetCount, 'sheet', 'sheets') : 'labor only';
-    return `<p class="settings-card-hint invoice-sub">${esc(view.customerName)} · ${esc(sub)}</p>${rows}
+    return `<p class="settings-card-hint invoice-sub">${esc(view.customerName)} · ${esc(sub)}</p>${rows}${note}
       <div class="invoice-row invoice-row--total"><span>Total</span><span class="invoice-amt" id="invoice-total">${esc(fmtMoney(view.total))}</span></div>`;
   }
 
@@ -378,7 +393,7 @@ const InvoiceScreen = (() => {
     if (view.error) return `${head}<p class="billing-card-note">${esc(view.error)}</p><button type="button" class="btn btn-outline btn-sm" data-act="back">Back to Billing</button>`;
     if (view.sheetCount > MAX_SHEETS) return `${head}<p class="billing-row-error">${esc(TOO_BIG)}</p>`;
     if (view.note) return `${head}<p class="billing-card-note">${esc(view.note)}</p>`;
-    const preview = (view.lines || []).map(l => `<div class="invoice-preview-line"><span>${esc(l.description)}</span><span class="invoice-amt">${esc(fmtMoney(l.amount))}</span></div>`).join('');
+    const preview = (view.lines || []).map(previewLineHtml).join('');
     const n = st.locked ? st.number : String(st.numberText || '').trim();
     const sheets = view.sheetCount ? plural(view.sheetCount, 'sheet', 'sheets') : 'labor lines';
     if (st.locked) {
@@ -501,7 +516,7 @@ const InvoiceScreen = (() => {
     st.busy = false; paint();
   }
 
-  return { show, render, attemptDownload, linesSig, fmtMoney, dueState, numberMessage, readiness, refusalInfo, lockThenSave, saveCsv, linesCtx, MAX_SHEETS };
+  return { show, render, attemptDownload, linesSig, fmtMoney, leftHtml, previewLineHtml, fromInvoice, dueState, numberMessage, readiness, refusalInfo, lockThenSave, saveCsv, linesCtx, MAX_SHEETS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = InvoiceScreen;
