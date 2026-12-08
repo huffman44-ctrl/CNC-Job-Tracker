@@ -185,10 +185,29 @@ test('successStatus joins customer, source and notes and keeps the print ending'
   assert.match(s, /2 hours ago/);
   assert.match(s, /couldn't be checked/);
   assert.match(s, /print these now so the kit gets packed while the sheets cut\./);
-  assert.equal(VanlabBar.successStatus({ customer: 'Pat Sample' }, NOW),
+  assert.equal(VanlabBar.successStatus({ customer: 'Pat Sample', installer: 'no' }, NOW),
     'Pat Sample \u2014 print these now so the kit gets packed while the sheets cut.');
-  assert.equal(VanlabBar.successStatus({ source: 'orderLog' }, NOW),
+  assert.equal(VanlabBar.successStatus({ source: 'orderLog', installer: 'no' }, NOW),
     'No customer on this order (from the Order Log) \u2014 print these now so the kit gets packed while the sheets cut.');
+});
+
+const END_TEXT = 'print these now so the kit gets packed while the sheets cut.';
+const NO_QR = "Couldn't read the Installer box (this order came from the Order Log), so no installer QR.";
+
+test('successStatus says the installer QR is included when installer is yes', () => {
+  assert.equal(VanlabBar.successStatus({ customer: 'Pat Sample', installer: 'yes' }, NOW),
+    'Pat Sample \u2014 ' + END_TEXT + ' Includes the installer issue QR.');
+});
+
+test('successStatus adds nothing about the installer when installer is no', () => {
+  assert.equal(VanlabBar.successStatus({ customer: 'Pat Sample', installer: 'no' }, NOW),
+    'Pat Sample \u2014 ' + END_TEXT);
+});
+
+test('successStatus explains the missing installer QR when installer is unknown or absent', () => {
+  for (const o of [{ customer: 'Pat Sample', installer: 'unknown' }, { customer: 'Pat Sample' }]) {
+    assert.equal(VanlabBar.successStatus(o, NOW), 'Pat Sample \u2014 ' + END_TEXT + ' ' + NO_QR);
+  }
 });
 
 test('conflictText names both sources and says to pick by hand; blanks read as none', () => {

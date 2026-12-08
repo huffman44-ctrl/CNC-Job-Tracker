@@ -136,3 +136,50 @@ test('stampPdf handles the portrait SUV template size', async () => {
   const out = await ctx.PackingPdf.stampPdf(await makeSized(ctx, 612, 792), ORDER, [KIT, WIRING]);
   assert.equal(new TextDecoder().decode(out.slice(0, 5)), '%PDF-');
 });
+
+// ── three QRs: kit + wiring + installer issue (ticket 05) ──
+
+const ISSUE = { kind: 'issue', caption: 'Installers: report a kit issue', url: 'https://wearevanlab.com/kit-issue?order=9101' };
+
+test('qrLayout with 3 QRs keeps every QR and its caption slot on the page and apart (landscape + portrait)', () => {
+  const { PackingPdf } = load();
+  for (const [w, h] of [[792, 612], [842, 595], [612, 792]]) {
+    const boxes = JSON.parse(JSON.stringify(PackingPdf.qrLayout(w, h, 3)));
+    assert.equal(boxes.length, 3);
+    // The area each QR owns: its square plus its caption/URL lines.
+    const areas = boxes.map((b) => b.portrait
+      ? { x0: b.x, x1: b.x + b.size + 9 + 9 + 8, y0: b.slotStart, y1: b.slotStart + b.slotSize }
+      : { x0: b.slotStart, x1: b.slotStart + b.slotSize, y0: b.y - 9 - 9 - 2, y1: b.y + b.size });
+    areas.forEach((a, i) => {
+      assert.ok(a.x0 >= 0 && a.y0 >= 0 && a.x1 <= w && a.y1 <= h, `area ${i} off page ${w}x${h}`);
+      assert.ok(boxes[i].size >= 60);
+    });
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+      const a = areas[i], c = areas[j];
+      assert.ok(a.x1 <= c.x0 || c.x1 <= a.x0 || a.y1 <= c.y0 || c.y1 <= a.y0, `areas ${i},${j} overlap ${w}x${h}`);
+    }
+    if (w > h) {
+      // landscape: side by side, kit leftmost, staying in the bottom-right corner
+      assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x);
+      for (const b of boxes) assert.ok(b.y + b.size <= 110, 'rises into the parts table');
+    } else {
+      // portrait: stacked along the right edge, below the logo (y 525) and above the Packed and Signed label (y 130)
+      for (const b of boxes) assert.ok(b.y >= 130 && b.y + b.size <= 525, 'portrait QR outside its zone (the "Packed and Signed" label tops out ~127pt up)');
+    }
+  }
+});
+
+test('stampPdf with three links still returns a PDF (landscape and portrait)', async () => {
+  const ctx = load();
+  for (const [w, h] of [[792, 612], [612, 792]]) {
+    const out = await ctx.PackingPdf.stampPdf(await makeSized(ctx, w, h), ORDER, [KIT, WIRING, ISSUE]);
+    assert.equal(new TextDecoder().decode(out.slice(0, 5)), '%PDF-');
+  }
+});
+
+test('a link whose QR cannot be made still returns a PDF (never stops the packing list)', async () => {
+  const ctx = load();
+  const bad = { kind: 'issue', caption: 'x', url: 'x'.repeat(5000) };
+  const out = await ctx.PackingPdf.stampPdf(await makeSized(ctx, 792, 612), ORDER, [KIT, bad]);
+  assert.equal(new TextDecoder().decode(out.slice(0, 5)), '%PDF-');
+});

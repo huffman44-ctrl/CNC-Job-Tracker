@@ -83,7 +83,11 @@ const VanlabBar = (() => {
   function successStatus(order, now) {
     const src = sourceNote(order);
     const head = customerLine(order) + (src ? ' (' + src + ')' : '');
-    const notes = [staleNote(order, now), checkedNote(order)].filter(Boolean);
+    const inst = order && order.installer;
+    const installerNote = inst === 'yes' ? 'Includes the installer issue QR.'
+      : inst === 'no' ? ''
+      : "Couldn't read the Installer box (this order came from the Order Log), so no installer QR.";
+    const notes = [staleNote(order, now), checkedNote(order), installerNote].filter(Boolean);
     return [head + ' — ' + END].concat(notes).join(' ');
   }
 

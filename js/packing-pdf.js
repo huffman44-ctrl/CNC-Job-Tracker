@@ -36,22 +36,26 @@ const PackingPdf = (() => {
   const SLOT = 190;        // room along the reading direction per QR + caption
   const CAPTION_SIZE = 7;
   const URL_SIZE_MAX = 6;
+  const PORTRAIT_SLOT_3 = 140; // SUV sheets with three QRs
   const PORTRAIT_TOP = 520; // SUV sheets: just below the turned VanLab logo
 
   // Returns [{x, y, size, slotStart, portrait}] in print order (kit first).
   function qrLayout(width, height, n) {
     const portrait = height > width;
+    // Three stacked on a portrait sheet would run off the bottom at 190 each,
+    // so they get a tighter slot (captions and URLs are ~115pt wide, so 140 is plenty; any more and the lowest QR lands on "Packed and Signed").
+    const slot = portrait && n >= 3 ? PORTRAIT_SLOT_3 : SLOT;
     const boxes = [];
     for (let i = 0; i < n; i++) {
       if (!portrait) {
-        const slotStart = width - QR_MARGIN - (n - i) * SLOT;
-        boxes.push({ x: slotStart + (SLOT - QR_SIZE) / 2, y: 28, size: QR_SIZE, slotStart, portrait });
+        const slotStart = width - QR_MARGIN - (n - i) * slot;
+        boxes.push({ x: slotStart + (slot - QR_SIZE) / 2, y: 28, size: QR_SIZE, slotStart, slotSize: slot, portrait });
       } else {
         // Stacked down from just under the logo, so the bottom stays clear
         // for the "Packed and Signed" signature.
-        const slotStart = PORTRAIT_TOP - (n - i) * SLOT;
-        boxes.push({ x: width - QR_MARGIN - 24 - QR_SIZE, y: slotStart + (SLOT - QR_SIZE) / 2,
-          size: QR_SIZE, slotStart, portrait });
+        const slotStart = PORTRAIT_TOP - (n - i) * slot;
+        boxes.push({ x: width - QR_MARGIN - 24 - QR_SIZE, y: slotStart + (slot - QR_SIZE) / 2,
+          size: QR_SIZE, slotStart, slotSize: slot, portrait });
       }
     }
     return boxes;
@@ -85,13 +89,13 @@ const PackingPdf = (() => {
       drawQr(page, link.url, b.x, b.y, b.size);
       const shortUrl = link.url.replace(/^https?:\/\//, '');
       let urlSize = URL_SIZE_MAX;
-      while (urlSize > 4 && regular.widthOfTextAtSize(shortUrl, urlSize) > SLOT - 6) urlSize -= 0.5;
+      while (urlSize > 4 && regular.widthOfTextAtSize(shortUrl, urlSize) > b.slotSize - 6) urlSize -= 0.5;
       const lines = [
         { text: link.caption, font: bold, size: CAPTION_SIZE, color: PDFLib.rgb(0, 0, 0) },
         { text: shortUrl, font: regular, size: urlSize, color: gray },
       ];
       lines.forEach((ln, j) => {
-        const along = (SLOT - ln.font.widthOfTextAtSize(ln.text, ln.size)) / 2;
+        const along = (b.slotSize - ln.font.widthOfTextAtSize(ln.text, ln.size)) / 2;
         if (!b.portrait) {
           page.drawText(ln.text, { x: b.slotStart + along, y: b.y - 9 - j * 9, size: ln.size, font: ln.font, color: ln.color });
         } else {

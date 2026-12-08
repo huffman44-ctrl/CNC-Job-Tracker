@@ -8,6 +8,11 @@
  * Created 2026-11-18. Some vans share a manual today but get their own slug so
  * they can be split later in Shopify alone.
  *
+ * A third link, the installer issue QR, goes last when the order's Installer
+ * box says yes. /kit-issue is a Shopify URL redirect to the kit-issue report
+ * page, just like the manuals, so the target can change without reprinting;
+ * the redirect keeps the ?order= query string.
+ *
  * Pure logic, no DOM. Requires AssemblyLevels (js/assembly-levels.js).
  */
 const ManualLinks = (() => {
@@ -36,6 +41,7 @@ const ManualLinks = (() => {
     // '44' (Native fitting kit): no confirmed manual yet - no kit QR.
   };
 
+  const ISSUE_BASE = 'https://wearevanlab.com/kit-issue?order=';
   const WIRING_SLUG = 'wiring';
 
   function hasWiring(assembly) {
@@ -46,9 +52,18 @@ const ManualLinks = (() => {
 
   // Returns [{kind, caption, url}] in print order (kit first). Empty for an
   // unknown van, so the packing list prints exactly as it did before.
-  function linksFor(vanKey, assembly) {
-    if (!vanKey) return [];
+  // opts = { installer: 'yes'|'no'|'unknown', orderNum } adds the issue QR last.
+  function linksFor(vanKey, assembly, opts = {}) {
     const links = [];
+    if (vanKey) addManualLinks(links, vanKey, assembly);
+    const digits = String((opts && opts.orderNum) || '').replace(/\D/g, '');
+    if (opts && opts.installer === 'yes' && digits) {
+      links.push({ kind: 'issue', caption: 'Installers: report a kit issue', url: ISSUE_BASE + digits });
+    }
+    return links;
+  }
+
+  function addManualLinks(links, vanKey, assembly) {
     const slug = VAN_TO_SLUG[vanKey];
     if (slug) {
       links.push({ kind: 'kit', caption: 'Scan for your install instructions', url: BASE + slug });
@@ -56,7 +71,6 @@ const ManualLinks = (() => {
     if ((slug || vanKey === '44') && hasWiring(assembly)) {
       links.push({ kind: 'wiring', caption: 'Scan for the wiring manual', url: BASE + WIRING_SLUG });
     }
-    return links;
   }
 
   return { linksFor };

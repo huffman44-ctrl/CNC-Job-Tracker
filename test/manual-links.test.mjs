@@ -65,3 +65,36 @@ test('every van with a packing list except the Native kit has a manual slug', ()
     .filter((k) => !ctx.ManualLinks.linksFor(k, '').some((l) => l.kind === 'kit'));
   assert.deepEqual(plain(missing), ['44']);
 });
+
+// ── installer issue QR (ticket 05) ──
+
+test('installer yes adds the issue link last, after kit and wiring', () => {
+  const links = plain(load().ManualLinks.linksFor('21', '21-08', { installer: 'yes', orderNum: '#9101' }));
+  assert.deepEqual(links.map((l) => l.kind), ['kit', 'wiring', 'issue']);
+  assert.deepEqual(links[2], { kind: 'issue', caption: 'Installers: report a kit issue',
+    url: 'https://wearevanlab.com/kit-issue?order=9101' });
+});
+
+test('installer no, unknown or missing adds no issue link', () => {
+  for (const installer of ['no', 'unknown', undefined, null, '']) {
+    const links = plain(load().ManualLinks.linksFor('21', '21-07', { installer, orderNum: '9101' }));
+    assert.deepEqual(links.map((l) => l.kind), ['kit'], String(installer));
+  }
+  assert.deepEqual(plain(load().ManualLinks.linksFor('21', '21-07', undefined)).map((l) => l.kind), ['kit']);
+});
+
+test('installer yes with an order number that has no digits adds no issue link', () => {
+  for (const orderNum of ['', 'abc', undefined, null]) {
+    const links = plain(load().ManualLinks.linksFor('21', '21-07', { installer: 'yes', orderNum }));
+    assert.deepEqual(links.map((l) => l.kind), ['kit']);
+  }
+});
+
+test('installer yes on a van with no manual QR still gets the issue link', () => {
+  for (const van of ['99', '', null]) {
+    const links = plain(load().ManualLinks.linksFor(van, '', { installer: 'yes', orderNum: '9101' }));
+    assert.deepEqual(links.map((l) => l.kind), ['issue']);
+  }
+  const v44 = plain(load().ManualLinks.linksFor('44', '44-02', { installer: 'yes', orderNum: '9101' }));
+  assert.deepEqual(v44.map((l) => l.kind), ['wiring', 'issue']);
+});
