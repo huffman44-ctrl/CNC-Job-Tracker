@@ -37,8 +37,9 @@ const ORDER_LOG = sheetRows('', [
 // opts: feed / orderLog = rows array | 'throw' | 'notab'; feedId overrides the constant
 function makeCtx(opts = {}) {
   const feedId = opts.feedId === undefined ? FEED_ID : opts.feedId;
-  const src = feedId === null ? baseSource
-    : baseSource.replace("'PASTE_FEED_SPREADSHEET_ID'", `'${feedId}'`);
+  const base = opts.edit ? opts.edit(baseSource) : baseSource;
+  const src = feedId === null ? base
+    : base.replace("'PASTE_FEED_SPREADSHEET_ID'", `'${feedId}'`);
   const opened = [];
   const sandbox = {
     SpreadsheetApp: {
@@ -78,7 +79,7 @@ test('placeholder feed id: feed never opened, result has no new fields', () => {
   const r = ask(ctx, '1199');
   assert.deepEqual(r, { ok: true, order: {
     orderNum: '1199', customer: 'Jane Sample',
-    vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806' } });
+    vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806', delivery: null } });
   assert.deepEqual(ctx.opened, ['ORDERLOG1']);
 });
 
@@ -264,4 +265,74 @@ test('response carries only the one order: no other rows, customers or sheet ids
   assert.ok(!text.includes('Zed Other'));
   assert.ok(!text.includes('1300'));
   assert.ok(!text.includes(FEED_ID));
+});
+
+// ── Delivery (2026-12-08): "Ship/ Collection/ Install", found by its row-4 header NAME (column K in the real
+// Order Log; the CRM copy may put it elsewhere). The kit card drops its crate steps for an install. ──
+const DELIVERY = 'Ship/ Collection/ Install';
+// rows: [order, customer, van, kit, delivery]; the delivery column sits at K (index 10) like the real Order Log.
+function sheetRowsD(a1, rows, header = DELIVERY) {
+  const pad = (r) => [...r, '', '', '', '', ''];
+  const blank = Array(11).fill('');
+  return [[a1, ...Array(10).fill('')], blank, blank,
+    pad(['', 'Order #', 'Customer', '', 'Van', 'Kit']).concat([header]),
+    ...rows.map(r => pad(['', r[0], r[1], '', r[2], r[3]]).concat([r[4]]))];
+}
+
+test('delivery from the Order Log (no feed): words read as ship / pickup / install, anything else null', () => {
+  const orderLog = sheetRowsD('', [
+    ['3001', 'Ola Sample', '39 Ford', '1', 'Install'], ['3002', 'Ola Sample', '39 Ford', '1', ' INSTALL '],
+    ['3003', 'Ola Sample', '39 Ford', '1', 'ship'], ['3004', 'Ola Sample', '39 Ford', '1', 'Collect'],
+    ['3005', 'Ola Sample', '39 Ford', '1', 'TBC'], ['3006', 'Ola Sample', '39 Ford', '1', ''],
+  ]);
+  const got = ['3001', '3002', '3003', '3004', '3005', '3006'].map(n => ask(makeCtx({ feedId: null, orderLog }), n).order.delivery);
+  assert.deepEqual(got, ['install', 'install', 'ship', 'pickup', null, null]);
+});
+
+test('delivery: the feed wins; a blank feed cell takes the Order Log; the Order Log fallback carries it too', () => {
+  const orderLog = sheetRowsD('', [['3001', 'Ola Sample', '39 Ford', '1', 'Ship']]);
+  const feedWins = ask(makeCtx({ orderLog, feed: sheetRowsD(fresh(), [['3001', 'Pat', '39: Ford', '1', 'Install']]) }), '3001');
+  assert.equal(feedWins.order.source, 'feed');
+  assert.equal(feedWins.order.delivery, 'install');
+  const blank = ask(makeCtx({ orderLog, feed: sheetRowsD(fresh(), [['3001', 'Pat', '39: Ford', '1', '']]) }), '3001');
+  assert.equal(blank.order.delivery, 'ship');
+  const fallback = ask(makeCtx({ orderLog, feed: sheetRowsD(fresh(), []) }), '3001');
+  assert.equal(fallback.order.source, 'orderLog');
+  assert.equal(fallback.order.delivery, 'ship');
+});
+
+test('delivery: the feed without the column still lets the Order Log answer', () => {
+  const orderLog = sheetRowsD('', [['3001', 'Ola Sample', '39 Ford', '1', 'Install']]);
+  const r = ask(makeCtx({ orderLog, feed: sheetRows(fresh(), [['3001', 'Pat', '39: Ford', '1']]) }), '3001');
+  assert.equal(r.order.source, 'feed');
+  assert.equal(r.order.delivery, 'install');
+});
+
+test('delivery: no column, or the header twice, is null — never an error', () => {
+  const r = ask(makeCtx({ feed: sheetRows(fresh(), FEED_PAT) }), '1199');
+  assert.equal(r.ok, true);
+  assert.equal(r.order.delivery, null);
+  const twice = sheetRowsD('', [['3001', 'Ola Sample', '39 Ford', '1', 'Install']]);
+  twice[3][6] = DELIVERY;
+  const r2 = ask(makeCtx({ feedId: null, orderLog: twice }), '3001');
+  assert.equal(r2.ok, true);
+  assert.equal(r2.order.delivery, null);
+});
+
+test('delivery: a disagreement is never a conflict; a van conflict still carries no delivery', () => {
+  const orderLog = sheetRowsD('', [['3001', 'Ola Sample', '39 Ford', '1', 'Ship']]);
+  const r = ask(makeCtx({ orderLog, feed: sheetRowsD(fresh(), [['3001', 'Pat', '39: Ford', '1', 'Install']]) }), '3001');
+  assert.ok(r.order);
+  const conf = ask(makeCtx({ orderLog, feed: sheetRowsD(fresh(), [['3001', 'Pat', '22: Ford', '1', 'Install']]) }), '3001');
+  assert.equal(conf.order, null);
+  assert.ok(!('delivery' in conf.conflict.feed) && !('delivery' in conf.conflict.orderLog));
+});
+
+test('delivery: a billing helper missing from a partly pasted live script blanks delivery, never breaks the lookup', () => {
+  const orderLog = sheetRowsD('', [['3001', 'Ola Sample', '39 Ford', '1', 'Install']]);
+  const edit = (src) => src.replace('function vlParseDelivery_(', 'function vlParseDelivery_GONE(');
+  const r = ask(makeCtx({ feedId: null, orderLog, edit }), '3001');
+  assert.equal(r.ok, true);
+  assert.equal(r.order.vanKey, '39');
+  assert.equal(r.order.delivery, null);
 });

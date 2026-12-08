@@ -351,7 +351,8 @@ function sanitizeTabName(name) {
  * Look up ONE order: the Sticker Feed first (when configured), then the live
  * VanLab Order Log. Auth note: the repo (and ENDPOINT_CONFIG.token) is public,
  * so this action additionally demands a Firebase ID token and verifies it with
- * Google before reading anything. Returns only the printing fields plus source
+ * Google before reading anything. Returns only the printing fields, delivery
+ * ('ship' | 'pickup' | 'install' | null, for the kit card's crate steps), source
  * and feed freshness (or a conflict when the two sources disagree) — no bulk
  * read exists.
  */
@@ -366,14 +367,14 @@ function lookupOrder(body) {
   const feedOn = !FEED_SPREADSHEET_ID.startsWith('PASTE');
   if (!feedOn) {
     const only = readOrderLogOrder_(wanted, false);
-    if (only.state === 'found') return { ok: true, order: orderFields_(only.row) };
+    if (only.state === 'found') return { ok: true, order: Object.assign(orderFields_(only.row), { delivery: only.delivery }) };
     if (only.state === 'unreadable') return { ok: false, error: only.error };
     return { ok: false, error: 'order ' + String(body.orderNum) + ' not found in Order Log' };
   }
 
   const feed = readFeedOrder_(wanted);
   const log = readOrderLogOrder_(wanted, true);
-  const logOrder = log.state === 'found' ? orderFields_(log.row) : null;
+  const logOrder = log.state === 'found' ? Object.assign(orderFields_(log.row), { delivery: log.delivery }) : null;
 
   if (!feed.order) {
     if (logOrder) {
@@ -407,6 +408,7 @@ function lookupOrder(body) {
     vanRaw: feed.order.vanRaw,
     vanKey: feed.order.vanKey,
     assembly: feed.order.assembly,
+    delivery: feed.order.delivery || (logOrder ? logOrder.delivery : null),
     source: 'feed',
     feedUpdatedAt: feed.updatedAt,
     feedStale: feed.stale,
@@ -428,6 +430,23 @@ function orderFields_(row) {
     vanKey: parseVanKey(vanRaw),
     assembly: cellText_(row[5]),
   };
+}
+
+// 'ship' | 'pickup' | 'install' | null for one row: the "Ship/ Collection/ Install" column, found by its row-4
+// header NAME (column K in the Order Log; the CRM copy may differ). No column, or the header twice, is null —
+// never an error: the kit card then shows all five steps. Kept out of orderFields_ so billing and the
+// feed/Order Log conflict check stay as they were. Uses the VanLab billing block's VL_DELIVERY_HEADER,
+// vlFindHeaderCol_, vlParseDelivery_ and vlNorm_ (in the live script since 11/28); the whole body is in a
+// try so a missing piece can only blank the delivery, never break the sticker / packing-list lookup.
+function deliveryOf_(values, row) {
+  try {
+    const header = values[ORDER_LOG_HEADER_ROW - 1];
+    if (!header) return null;
+    const col = vlFindHeaderCol_(header, VL_DELIVERY_HEADER);
+    return col === -1 ? null : vlParseDelivery_(row[col]);
+  } catch (err) {
+    return null;
+  }
 }
 
 // First data row (row 5 on) whose order number matches exactly, or null.
@@ -452,7 +471,7 @@ function readOrderLogOrder_(wanted, catchErrors) {
     return { state: 'unreadable', error: 'Order Log could not be read', thrown: err };
   }
   const row = findOrderRow_(values, wanted);
-  return row ? { state: 'found', row: row } : { state: 'none' };
+  return row ? { state: 'found', row: row, delivery: deliveryOf_(values, row) } : { state: 'none' };
 }
 
 // Feed read for one order. Never throws and never logs: any problem is "no row".
@@ -468,7 +487,7 @@ function readFeedOrder_(wanted) {
       const num = cellText_(values[i][1]);
       if (!num || normalizeOrderId(num) !== wanted) continue;
       const fields = orderFields_(values[i]);
-      if (fields.vanRaw && fields.vanKey && fields.assembly) order = fields;
+      if (fields.vanRaw && fields.vanKey && fields.assembly) order = Object.assign(fields, { delivery: deliveryOf_(values, values[i]) });
     }
     return {
       order: order,

@@ -68,3 +68,28 @@ test('no-database mode refuses an unknown step too', async () => {
   await assert.rejects(Storage.setKitStep('proj_z', 'J', '1', 'nope', { at: 1, by: 'C' }));
   await assert.rejects(Storage.clearKitStep('proj_z', 'nope'));
 });
+
+// Install orders (2026-12-08): kitProgress.noCrate marks a kit with no crate steps. It never writes orderNum,
+// so a job that nobody has ticked yet does not appear on the Kits to pack list just because it is an install.
+test('setKitNoCrate merges just the mark; clearing deletes just the mark', async () => {
+  const db = fakeDb();
+  Storage.init(db);
+  await Storage.setKitNoCrate('proj_a', true);
+  await Storage.setKitNoCrate('proj_a', false);
+  assert.deepEqual(db.writes, [
+    { op: 'set', path: 'jobs/proj_a', data: { kitProgress: { noCrate: true } }, opts: { merge: true } },
+    { op: 'set', path: 'jobs/proj_a', data: { kitProgress: { noCrate: DELETE } }, opts: { merge: true } },
+  ]);
+});
+
+test('with no database the mark lives in this tab beside the ticks', async () => {
+  Storage.init(null);
+  const seen = [];
+  const off = Storage.onJobDocChange('proj_nc', d => seen.push(d));
+  await Storage.setKitStep('proj_nc', 'J', '1220', 'packKit', { at: 2, by: 'Someone' });
+  await Storage.setKitNoCrate('proj_nc', true);
+  assert.deepEqual(seen.at(-1).kitProgress, { orderNum: '1220', packKit: { at: 2, by: 'Someone' }, noCrate: true });
+  await Storage.setKitNoCrate('proj_nc', false);
+  assert.deepEqual(seen.at(-1).kitProgress, { orderNum: '1220', packKit: { at: 2, by: 'Someone' } });
+  off();
+});

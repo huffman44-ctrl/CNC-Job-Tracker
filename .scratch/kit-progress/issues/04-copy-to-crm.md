@@ -16,6 +16,7 @@ Start a session in the HQ folder (it also edits `Entity Store`). Read first: thi
 - Read `cnc-job-tracker` `jobs/` docs that have `kitProgress` with a **read-only** credential (Cloud Datastore Viewer role on that project). Or billing's two-hop sheet pattern, if the review prefers it.
 - Match `kitProgress.orderNum` → exactly one `entity_orders` doc (zero or two → skip and count). Two jobs with the same order number → skip and count.
 - Write `fulfillment.shopProgress = { cutKit, cutCrate, buildCrate, packKit, packHardware }` (each `{ at, by }` or absent) by field path, only when changed. Mirror exactly, so an Undo clears it. Never touch `fulfillment.status`.
+- Also copy `kitProgress.noCrate` (true or absent; added 2026-12-08) as `fulfillment.shopProgress.noCrate`. It marks an install order: no crate is built, so `cutCrate` / `buildCrate` don't count (any stray crate tick on such a kit is ignored, as the Tracker does).
 - Never run the whole `sync-intraday.js` from a worktree (its lock is per checkout). Dry run first.
 
 ## Review

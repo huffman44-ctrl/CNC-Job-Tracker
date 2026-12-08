@@ -1,6 +1,10 @@
 /**
  * KitProgress — pure logic for the Kit progress card on VanLab job screens (spec .scratch/kit-progress).
  *   STEPS                                  [{ key, title }] — the five steps in display order
+ *   stepsFor(noCrate)                      the steps a kit has: an install (noCrate true) drops cutCrate + buildCrate — it reuses a shop crate
+ *   noCrateFrom(jobDoc)                    true only when jobDoc.kitProgress.noCrate === true (the stored install mark)
+ *   noCrateAction(delivery, stored)        'set' | 'clear' | null — keeps the stored mark in step with the order's delivery
+ *                                          ('install' sets; 'ship' / 'pickup' / null clear; undefined = the lookup didn't say, leave it)
  *   cutKitState(sheets, completions)       { done, cut, total, at, by } — sheets = [{ fileKey }], completions = { fileKey: record }
  *                                          done = >=1 sheet and every sheet cut (any record not in-progress); at = latest completedAt as epoch ms
  *                                          (null if unreadable), by = that sheet's operator ('Someone' if blank)
@@ -8,10 +12,11 @@
  *   cutKitCopyAction(derived, stored)      the CRM copy of "Cut the kit": { action:'write', record:{at,by,auto:true} } | { action:'clear' } | null
  *                                          (null = leave it; also null when done but at is unreadable — nothing honest to store)
  *   stepView(key, rec, cutState, now)      { key, title, done, auto, note, canUndo } for one row
- *   views(progress, cutState, now)         all five stepViews in order
- *   summary(views)                         { count, allDone }
- *   kitsToPack(jobDocs)                    [{ jobKey, jobName, orderNum, count }] — job docs ({ id, ...data }) with kitProgress.orderNum whose five steps are not all done;
- *                                          done here = the four hand steps AND the stored cutKit copy (the only cut signal without loading sheets); sorted by orderNum (numeric), then jobName
+ *   views(progress, cutState, now, noCrate) the stepViews of stepsFor(noCrate), in order
+ *   summary(views)                         { count, allDone } — allDone = every row shown is done
+ *   kitsToPack(jobDocs)                    [{ jobKey, jobName, orderNum, count, total }] — job docs ({ id, ...data }) with kitProgress.orderNum whose steps are not all done;
+ *                                          done here = the hand steps AND the stored cutKit copy (the only cut signal without loading sheets); total = 3 with the
+ *                                          noCrate mark, else 5 (crate ticks on a no-crate kit don't count); sorted by orderNum (numeric), then jobName
  * No DOM, no Firestore, no clock. Browser global `KitProgress`; module.exports for node --test.
  */
 const KitProgress = (() => {
@@ -24,6 +29,22 @@ const KitProgress = (() => {
     { key: 'packHardware', title: 'Pack the hardware' },
   ];
   const HAND = STEPS.slice(1).map(s => s.key);
+  const CRATE = ['cutCrate', 'buildCrate'];
+
+  function stepsFor(noCrate) {
+    return noCrate === true ? STEPS.filter(s => !CRATE.includes(s.key)) : STEPS.slice();
+  }
+
+  function noCrateFrom(jobDoc) {
+    return !!(jobDoc && jobDoc.kitProgress && typeof jobDoc.kitProgress === 'object' && jobDoc.kitProgress.noCrate === true);
+  }
+
+  function noCrateAction(delivery, stored) {
+    if (delivery === undefined) return null;
+    const want = delivery === 'install';
+    if (want === (stored === true)) return null;
+    return want ? 'set' : 'clear';
+  }
 
   function cutKitState(sheets, completions) {
     const list = sheets || [];
@@ -84,13 +105,13 @@ const KitProgress = (() => {
     return { key, title: step.title, done: true, auto: false, note: rec.by + ', ' + VB.when(rec.at, now), canUndo: true };
   }
 
-  function views(progress, cutState, now) {
-    return STEPS.map(s => stepView(s.key, (progress || {})[s.key] || null, cutState, now));
+  function views(progress, cutState, now, noCrate) {
+    return stepsFor(noCrate).map(s => stepView(s.key, (progress || {})[s.key] || null, cutState, now));
   }
 
   function summary(vs) {
     const count = vs.filter(v => v.done).length;
-    return { count, allDone: count === STEPS.length };
+    return { count, allDone: vs.length > 0 && count === vs.length };
   }
 
   function kitsToPack(jobDocs) {
@@ -101,14 +122,15 @@ const KitProgress = (() => {
       if (!kp || typeof kp !== 'object' || typeof kp.orderNum !== 'string' || !kp.orderNum) continue;
       if (typeof d.jobName !== 'string' || !d.jobName) continue;   // nothing to open it by
       const cut = (kp.cutKit && typeof kp.cutKit === 'object' && Number.isFinite(kp.cutKit.at)) ? 1 : 0;
-      const count = Object.keys(progressFrom(d)).length + cut;
-      if (count >= STEPS.length) continue;
-      out.push({ jobKey: d.id, jobName: d.jobName, orderNum: kp.orderNum, count });
+      const steps = stepsFor(noCrateFrom(d)).map(s => s.key);
+      const count = Object.keys(progressFrom(d)).filter(k => steps.includes(k)).length + cut;
+      if (count >= steps.length) continue;
+      out.push({ jobKey: d.id, jobName: d.jobName, orderNum: kp.orderNum, count, total: steps.length });
     }
     return out.sort((a, b) => (Number(a.orderNum) - Number(b.orderNum)) || a.orderNum.localeCompare(b.orderNum) || a.jobName.localeCompare(b.jobName));
   }
 
-  return { STEPS, cutKitState, progressFrom, cutKitCopyAction, stepView, views, summary, kitsToPack };
+  return { STEPS, stepsFor, noCrateFrom, noCrateAction, cutKitState, progressFrom, cutKitCopyAction, stepView, views, summary, kitsToPack };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = KitProgress;
