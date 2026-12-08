@@ -272,7 +272,7 @@ test('response carries only the one order: no other rows, customers or sheet ids
 });
 
 // Installer answer (ticket 04): feed column V, index 21.
-const installerFor = (v) => ask(makeCtx({ feed: sheetRows(fresh(), [['1199', 'Pat Sample', '39: Ford Transit 148"', '3806', v]]) }), '1199');
+const installerFor = (v) => ask(makeCtx({ feed: sheetRows(fresh(), [['9101', 'Pat Sample', '39: Ford Transit 148"', '3806', v]]) }), '9101');
 
 test('feed column V Yes / No / " yes " map to yes / no / yes', () => {
   assert.equal(installerFor('Yes').order.installer, 'yes');
@@ -288,30 +288,31 @@ test('feed column V blank or junk is unknown', () => {
 });
 
 test('old feed row with only 21 cells is unknown', () => {
-  const feed = sheetRows(fresh(), FEED_PAT);
+  const feed = sheetRows(fresh(), [['9101', 'Pat Sample', '39: Ford Transit 148"', '3806']]);
   feed[4] = [...feed[4], ...Array(21 - feed[4].length).fill('')];
   assert.equal(feed[4].length, 21);
-  const r = ask(makeCtx({ feed }), '1199');
+  const r = ask(makeCtx({ feed }), '9101');
   assert.equal(r.order.source, 'feed');
   assert.equal(r.order.installer, 'unknown');
 });
 
 test('Order Log fallback is unknown even when its column V has text', () => {
-  const orderLog = sheetRows('', [['1199', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
-  const r = ask(makeCtx({ orderLog, feed: sheetRows(fresh(), []) }), '1199');
+  const orderLog = sheetRows('', [['9101', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
+  const r = ask(makeCtx({ orderLog, feed: sheetRows(fresh(), []) }), '9101');
   assert.equal(r.order.source, 'orderLog');
   assert.equal(r.order.installer, 'unknown');
 });
 
 test('feed off: Order Log column V text is ignored, installer unknown', () => {
-  const orderLog = sheetRows('', [['1199', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
-  const r = ask(makeCtx({ feedId: null, orderLog }), '1199');
+  const orderLog = sheetRows('', [['9101', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
+  const r = ask(makeCtx({ feedId: null, orderLog }), '9101');
   assert.equal(r.order.installer, 'unknown');
 });
 
 test('conflict answer has no installer field', () => {
-  const feed = sheetRows(fresh(), [['1199', 'Pat Sample', '22: Ford Transit 148"', '3806', 'Yes']]);
-  const r = ask(makeCtx({ feed }), '1199');
+  const feed = sheetRows(fresh(), [['9101', 'Pat Sample', '22: Ford Transit 148"', '3806', 'Yes']]);
+  const orderLog = sheetRows('', [['9101', 'Pat Sample', '39 Ford E350 SWB Pass', '3806']]);
+  const r = ask(makeCtx({ feed, orderLog }), '9101');
   assert.ok(r.conflict);
   assert.equal(r.order, null);
   assert.ok(!JSON.stringify(r).includes('installer'));
