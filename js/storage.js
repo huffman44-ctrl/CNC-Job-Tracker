@@ -563,7 +563,7 @@ const Storage = (() => {
     await db.collection('jobs').doc(jobKey).set({ vanlabPrinted: { [kind]: firebase.firestore.FieldValue.delete() } }, { merge: true });
   }
 
-  /* ── Kit progress: jobs/{jobKey}.kitProgress = { orderNum, cutKit?, cutCrate?, buildCrate?, packKit?, packHardware? } (spec .scratch/kit-progress, ticket 02) ──
+  /* ── Kit progress: jobs/{jobKey}.kitProgress = { orderNum, cutKit?, cutCrate?, buildCrate?, packKit?, packHardware?, noCrate? } (spec .scratch/kit-progress, ticket 02) ──
      Same field-level set-merge as the print records: a tick writes ONE step plus orderNum, Undo deletes ONE step.
      Never the whole map. cutKit is the auto copy for the CRM ({ at, by, auto: true }); the card never reads it. */
   const KIT_STEPS = ['cutKit', 'cutCrate', 'buildCrate', 'packKit', 'packHardware'];
@@ -588,6 +588,19 @@ const Storage = (() => {
       return;
     }
     await db.collection('jobs').doc(jobKey).set({ kitProgress: { [key]: firebase.firestore.FieldValue.delete() } }, { merge: true });
+  }
+
+  // Install orders: kitProgress.noCrate = true drops the two crate steps (KitProgress.stepsFor). Set or deleted on its own,
+  // never with orderNum, so marking an install never puts an unticked job on the Kits to pack list.
+  async function setKitNoCrate(jobKey, on) {
+    if (!db) {
+      changeLocalJobDoc(jobKey, d => {
+        if (on) d.kitProgress = { ...d.kitProgress, noCrate: true };
+        else if (d.kitProgress) delete d.kitProgress.noCrate;
+      });
+      return;
+    }
+    await db.collection('jobs').doc(jobKey).set({ kitProgress: { noCrate: on ? true : firebase.firestore.FieldValue.delete() } }, { merge: true });
   }
 
   // Live list of every job doc that carries kitProgress.orderNum (the "Kits to pack" list reads it; KitProgress.kitsToPack
@@ -915,7 +928,7 @@ const Storage = (() => {
     }
   }
 
-  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, loadJobSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, setKitStep, clearKitStep, onJobDocChange, onKitJobsChange, migrateFinishedFlag };
+  return { init, get, set, clear, clearAll, loadCompletions, onCompletionChange, getNote, setNote, loadNotes, onNoteChange, getSheetNote, setSheetNote, loadSheetNotes, onSheetNoteChange, getAnnotations, setAnnotations, loadAnnotations, onAnnotationsChange, getCustomers, addCustomer, renameCustomer, removeCustomer, loadCustomers, onCustomersChange, getProjectCustomer, setProjectCustomer, loadProjectCustomers, saveSheet, setArchiveUrl, loadSheets, onSheetsChange, deleteSheets, clearSheets, clearAllCompletions, saveTicketRecord, loadTicketHistory, getPrintQueue, getPrintedItems, addPrintItem, markPrinted, loadPrintQueue, onPrintQueueChange, PRINT_RETENTION_DAYS, printRetentionCutoff, unmarkPrinted, deletePrintItem, countPrintedBefore, clearPrintedBefore, loadMigrationState, migrationState, sheetsFilterReady, filterActive, sortByUploadedAt, loadFinishedSheets, loadJobSheets, getSheetDoc, finishPatch, finishSheets, unfinishSheets, upsertJob, upsertJobForUpload, finishJob, reopenJob, setVanlabPrinted, clearVanlabPrinted, setKitStep, clearKitStep, setKitNoCrate, onJobDocChange, onKitJobsChange, migrateFinishedFlag };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Storage;

@@ -75,13 +75,13 @@ function makeContext({ tokenValid = true, allowedUids = null } = {}) {
   return sandbox;
 }
 
-test('valid sign-in and known order returns the five fields', () => {
+test('valid sign-in and known order returns the five fields, plus delivery (null: no such column here)', () => {
   const r = makeContext().lookupOrder({ idToken: 'IDTOKEN1', orderNum: '1199' });
   assert.deepEqual(plain(r), {
     ok: true,
     order: {
       orderNum: '1199', customer: 'Jane Sample',
-      vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806',
+      vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806', delivery: null,
       installer: 'unknown',
     },
   });

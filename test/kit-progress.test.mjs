@@ -198,7 +198,7 @@ test('kitsToPack: malformed docs are skipped, never thrown on', () => {
 
 test('kitsToPack: 3 of 5 is listed with its order, name and count', () => {
   const kp = { orderNum: '1210', cutKit: { at: 9, by: 'Collin', auto: true }, cutCrate: step(1), packKit: step(3) };
-  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'Order 1210 Job', kp)]), [{ jobKey: 'proj_a', jobName: 'Order 1210 Job', orderNum: '1210', count: 3 }]);
+  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'Order 1210 Job', kp)]), [{ jobKey: 'proj_a', jobName: 'Order 1210 Job', orderNum: '1210', count: 3, total: 5 }]);
 });
 
 test('kitsToPack: all five done (four hand steps + the stored cutKit copy) leaves the list', () => {
@@ -217,4 +217,57 @@ test('kitsToPack: a malformed hand tick does not count', () => {
 test('kitsToPack: sorted by order number as a number (9 before 10), then job name', () => {
   const docs = [job('proj_c', 'Zed', { orderNum: '1210' }), job('proj_a', 'Order 9', { orderNum: '99' }), job('proj_b', 'Alpha', { orderNum: '1210' }), job('proj_d', 'X', { orderNum: '1195' })];
   assert.deepEqual(KitProgress.kitsToPack(docs).map(k => k.jobKey), ['proj_a', 'proj_d', 'proj_b', 'proj_c']);
+});
+
+// ── Install orders: no crate (2026-12-08). An install reuses a shop crate, so Cut the crate and Build the crate drop out. ──
+const cutOne = { done: true, cut: 1, total: 1, at: 1000, by: 'Collin' };
+
+test('stepsFor: an install drops the two crate steps; anything else keeps all five', () => {
+  assert.deepEqual(KitProgress.stepsFor(true).map(s => s.key), ['cutKit', 'packKit', 'packHardware']);
+  assert.deepEqual(KitProgress.stepsFor(false).map(s => s.key), KitProgress.STEPS.map(s => s.key));
+  assert.deepEqual(KitProgress.stepsFor(undefined).map(s => s.key), KitProgress.STEPS.map(s => s.key));
+});
+
+test('views + summary: no crate shows three rows and all three done is done', () => {
+  const p = { packKit: step(3), packHardware: step(4) };
+  const v = KitProgress.views(p, cutOne, NOW, true);
+  assert.deepEqual(v.map(x => x.key), ['cutKit', 'packKit', 'packHardware']);
+  assert.deepEqual(KitProgress.summary(v), { count: 3, allDone: true });
+});
+
+test('views: a crate tick saved before the order was an install is not shown or counted', () => {
+  const v = KitProgress.views({ cutCrate: step(1) }, cutOne, NOW, true);
+  assert.deepEqual(KitProgress.summary(v), { count: 1, allDone: false });
+});
+
+test('noCrateFrom: only kitProgress.noCrate === true counts', () => {
+  assert.equal(KitProgress.noCrateFrom({ kitProgress: { noCrate: true } }), true);
+  for (const d of [null, {}, { kitProgress: {} }, { kitProgress: { noCrate: 'yes' } }, { kitProgress: { noCrate: false } }]) {
+    assert.equal(KitProgress.noCrateFrom(d), false);
+  }
+});
+
+test('noCrateAction: install sets the mark once; ship, pickup and blank clear it; unknown leaves it', () => {
+  assert.equal(KitProgress.noCrateAction('install', false), 'set');
+  assert.equal(KitProgress.noCrateAction('install', true), null);
+  for (const d of ['ship', 'pickup', null]) {
+    assert.equal(KitProgress.noCrateAction(d, true), 'clear');
+    assert.equal(KitProgress.noCrateAction(d, false), null);
+  }
+  // An order lookup that does not say (the Apps Script from before this change) never touches the mark.
+  assert.equal(KitProgress.noCrateAction(undefined, true), null);
+  assert.equal(KitProgress.noCrateAction(undefined, false), null);
+});
+
+test('kitsToPack: a no-crate kit counts to 3 and leaves the list at 3 of 3', () => {
+  const cut = { at: 9, by: 'C', auto: true };
+  const part = job('proj_a', 'A', { orderNum: '1', noCrate: true, cutKit: cut, packKit: step(3) });
+  assert.deepEqual(KitProgress.kitsToPack([part]), [{ jobKey: 'proj_a', jobName: 'A', orderNum: '1', count: 2, total: 3 }]);
+  const all = job('proj_b', 'B', { orderNum: '2', noCrate: true, cutKit: cut, packKit: step(3), packHardware: step(4) });
+  assert.deepEqual(KitProgress.kitsToPack([all]), []);
+});
+
+test('kitsToPack: crate ticks on a no-crate kit are ignored', () => {
+  const kp = { orderNum: '1', noCrate: true, cutCrate: step(1), buildCrate: step(2), packKit: step(3) };
+  assert.deepEqual(KitProgress.kitsToPack([job('proj_a', 'A', kp)]).map(k => [k.count, k.total]), [[1, 3]]);
 });

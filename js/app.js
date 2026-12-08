@@ -1943,6 +1943,9 @@ let kitHand = {};                // the open job's hand ticks: KitProgress.progr
 let kitStored = null;            // the stored kitProgress map as last seen (cutKit copy check); null until the first snapshot
 let kitOrderNum = null;          // order number the print bar detected for the open job
 let kitCopyFor = '';             // this browser's derived Cut-the-kit state it last acted on ('' = act on the next paint)
+let kitNoCrateStored = false;    // the open job's stored install mark: KitProgress.noCrateFrom(its jobs/ doc)
+let kitDelivery;                 // the open job's looked-up delivery ('ship' | 'pickup' | 'install' | null); undefined = not known yet
+let kitNoCrateFor = '';          // the job + delivery this browser last synced the mark for ('' = act on the next paint)
 let vanlabStickerCount = 0;      // for the stickers button title
 let vanlabAuto = false;          // the bar showed by itself (a VanLab job) — only that bar collapses
 let vanlabExpanded = false;      // Show pressed on the folded bar; kept until the job is closed
@@ -2034,6 +2037,7 @@ function vanlabWatch(jobName) {
     vanlabPrinted = VanlabBar.printedFrom(doc);
     kitHand = KitProgress.progressFrom(doc);
     kitStored = (doc && doc.kitProgress && typeof doc.kitProgress === 'object') ? doc.kitProgress : {};
+    kitNoCrateStored = KitProgress.noCrateFrom(doc);
     vanlabRenderPrinted();
     renderKitCard();
   });
@@ -2047,6 +2051,9 @@ function vanlabUnwatchJob() {
   kitHand = {};
   kitStored = null;
   kitCopyFor = '';
+  kitNoCrateStored = false;
+  kitNoCrateFor = '';
+  kitDelivery = undefined;   // never let one job's lookup reach the next job's card
 }
 
 // A print counts once the PDF opened. jobName is the job the print started on, so a job switch
@@ -2090,9 +2097,10 @@ function renderKitCard(displaySheets) {
   const comps = {};
   for (const s of sheets) comps[s.fileKey] = Storage.get(s.fileKey, 'sheet');
   const cut = KitProgress.cutKitState(sheets, comps);
-  const views = KitProgress.views(kitHand, cut, Date.now());
+  const noCrate = kitNoCrate();
+  const views = KitProgress.views(kitHand, cut, Date.now(), noCrate);
   const sum = KitProgress.summary(views);
-  kitCardCount.textContent = `${sum.count} of ${views.length} done`;
+  kitCardCount.textContent = `${sum.count} of ${views.length} done${noCrate ? ' · install, no crate' : ''}`;
   kitCardReady.hidden = !sum.allDone;
   kitCardList.innerHTML = views.map(v => {
     const box = `<span class="kit-box${v.done ? ' kit-box--done' : ''}${v.auto ? ' kit-box--auto' : ''}">${v.done ? KIT_CHECK_SVG : ''}</span>`;
@@ -2104,6 +2112,34 @@ function renderKitCard(displaySheets) {
     return `<div class="kit-row${v.done ? ' kit-row--done' : ''}" data-step="${v.key}"><button type="button" class="kit-row-btn" data-step="${v.key}">${box}${text}</button>${undo}</div>`;
   }).join('');
   kitSyncCutKitCopy(cut, sheets.length);
+  kitSyncNoCrate();
+}
+
+// An install reuses a shop crate, so its card drops Cut the crate and Build the crate. The order lookup says which
+// (kitDelivery, kept for the job even if the print bar later drops vanlabOrder); until it answers, or when it can't
+// (offline, or an older Apps Script with no delivery field), the mark stored on the job doc decides.
+// Blank or unknown delivery = all five steps.
+function kitNoCrate() {
+  if (kitDelivery !== undefined) return kitDelivery === 'install';
+  return kitNoCrateStored;
+}
+
+// The stored mark follows the looked-up delivery, so Kits to pack (and later the CRM) count to 3 for an install.
+// Same guards as the cutKit copy: only after the job doc was seen, never from the finished-jobs view (except the
+// kit view), once per job + delivery in this browser.
+function kitSyncNoCrate() {
+  if (kitStored === null || !currentProject || !kitOrderNum) return;
+  if (viewingFinished && !viewingKit) return;
+  const delivery = kitDelivery;
+  const act = KitProgress.noCrateAction(delivery, kitNoCrateStored);
+  if (!act) return;
+  const key = JSON.stringify([currentProject, delivery]);
+  if (key === kitNoCrateFor) return;
+  kitNoCrateFor = key;
+  Storage.setKitNoCrate(Keys.job(currentProject), act === 'set').catch(err => {
+    console.warn('Kit no-crate mark failed:', err);
+    kitNoCrateFor = '';   // allow a retry on the next paint
+  });
 }
 
 function kitShowError(text) {
@@ -2203,6 +2239,7 @@ function vanlabOpenPanel() {
 async function vanlabLoad() {
   const ep = ++vanlabEpoch;
   vanlabOrder = null;
+  kitDelivery = undefined;
   vanlabConflictText = '';
   vanlabBarTitle.hidden = true;
   vanlabShowStickerCount(null);
@@ -2257,12 +2294,14 @@ async function vanlabLoad() {
       return;
     }
     vanlabOrder = order;
+    kitDelivery = order.delivery;   // undefined from an Apps Script that predates the field
     vanlabBarTitle.textContent = VanlabBar.heading(orderNum, order);
     vanlabShowStickerCount(order.vanKey);
     vanlabSetStatus(VanlabBar.successStatus(order, Date.now()));
     vanlabPrintBtn.disabled = false;
     vanlabPackingBtn.disabled = false;
     vanlabCrateBtn.disabled = false;
+    renderKitCard();   // an install drops the two crate steps
   } catch (err) {
     const why = err.endpointError ? err.message : 'the order lookup is unreachable';
     vanlabSetStatus(`Couldn't look up order ${orderNum} — ${why}. Pick the van type by hand:`, true);
@@ -2727,7 +2766,7 @@ function renderKitsToPack() {
   if (!kits.length) { kitsPanel.hidden = true; return; }
   if (kitsPanel.hidden) return;
   kitsList.innerHTML = kits.map(k =>
-    `<button type="button" class="kits-row" data-job="${escHtml(k.jobName)}"><span class="kits-row-name">Order ${escHtml(k.orderNum)} · ${escHtml(k.jobName)}</span><span class="kits-row-count">${k.count} of ${KitProgress.STEPS.length}</span></button>`
+    `<button type="button" class="kits-row" data-job="${escHtml(k.jobName)}"><span class="kits-row-name">Order ${escHtml(k.orderNum)} · ${escHtml(k.jobName)}</span><span class="kits-row-count">${k.count} of ${k.total}</span></button>`
   ).join('');
 }
 

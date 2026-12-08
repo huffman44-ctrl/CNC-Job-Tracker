@@ -1,4 +1,4 @@
-// tools/browser-check-kit-progress.mjs — Kit progress card (spec .scratch/kit-progress, tickets 01-02),
+// tools/browser-check-kit-progress.mjs — Kit progress card (spec .scratch/kit-progress, tickets 01-03; install orders 2026-12-08),
 // against a PASTE-mode copy (Firebase AND endpoint disabled), never the real config. Run from the repo root:
 //   node tools/browser-check-kit-progress.mjs [screenshotDir]
 // Prints PASS:/FAIL: lines and SUITE: PASS|FAIL; exits 1 on any FAIL or thrown error.
@@ -23,6 +23,8 @@ const sample = readdirSync(ROOT).find(f => /^260520_.*\.html$/.test(f));   // it
 cpSync(join(ROOT, sample), join(dst, sample));
 const sample2 = sample.replace(/Sheet 9\.html$/, 'Sheet 10.html');         // a second sheet of the same job
 cpSync(join(ROOT, sample), join(dst, sample2));
+const sampleB = 'Fake_Van_Order_1196_Sheet 1.html';                        // a second VanLab job (order 1196), for the job-switch check
+writeFileSync(join(dst, sampleB), readFileSync(join(ROOT, sample), 'utf8').replace(/(<div id="jobtitle">)[^<]*(<\/div>)/, '$1Fake_Van_Order_1196$2'));
 const sampleOther = 'Other_Job_Sheet 1.html';                              // no order number -> a plain job
 writeFileSync(join(dst, sampleOther), readFileSync(join(ROOT, sample), 'utf8').replace(/(<div id="jobtitle">)[^<]*(<\/div>)/, '$1Fake_Other_Job_0001$2'));
 // PASTE mode: BOTH configs are overwritten in the COPY, fully written before the server listens.
@@ -265,6 +267,114 @@ async function main() {
   await page.waitForTimeout(100);
   assert(await page.isHidden('#kits-btn') && await page.isHidden('#kits-panel'), 'kits: at 5 of 5 the job leaves the list and the button hides');
   await page.close();
+
+  // ── Install orders (2026-12-08): the order lookup says install -> no crate steps; ship keeps all five ──
+  // The lookup is stubbed in the page (PASTE copy: the real one answers null); fake order data only.
+  async function freshWithOrder(files, delivery) {
+    const p = await browser.newPage();
+    p.on('dialog', d => d.accept());
+    p.on('pageerror', e => { console.log('FAIL: uncaught page error: ' + e.message); failed = true; });
+    await p.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await p.waitForSelector('#upload-screen:not([hidden])', { timeout: 10000 });
+    await p.evaluate((dl) => {
+      window.__delivery = dl;
+      Auth.getIdToken = async () => 't';
+      Endpoint.lookupOrder = async (orderNum) => {
+        if (window.__slowLookup) await new Promise(r => setTimeout(r, 400));
+        const o = { orderNum, customer: 'Fake Kit Customer', vanRaw: '39: Ford Transit 148"', vanKey: '39', assembly: '3806' };
+        const dl = (window.__deliveryBy && orderNum in window.__deliveryBy) ? window.__deliveryBy[orderNum] : window.__delivery;
+        if (dl !== 'omit') o.delivery = dl;   // 'omit' = an Apps Script from before this change
+        return o;
+      };
+    }, delivery);
+    await p.setInputFiles('#file-input', files.map(f => join(dst, f)));
+    await p.waitForSelector('#projects-screen:not([hidden])');
+    await p.waitForTimeout(300);
+    await p.click('.project-card');
+    await p.waitForSelector('#content-screen:not([hidden])');
+    await p.waitForTimeout(150);
+    return p;
+  }
+  const reopen = async (p) => {
+    if (await p.isVisible('#back-to-projects-btn')) await p.click('#back-to-projects-btn');
+    await p.waitForSelector('#projects-screen:not([hidden])');
+    await p.click('.project-card');
+    await p.waitForSelector('#content-screen:not([hidden])');
+    await p.waitForTimeout(150);
+  };
+
+  page = await freshWithOrder([sample, sample2], 'install');
+  const ir = await rows(page);
+  assert(JSON.stringify(ir.map(r => r.key)) === JSON.stringify(['cutKit', 'packKit', 'packHardware']), 'install: three rows, no crate steps: ' + ir.map(r => r.key).join(','));
+  assert((await page.textContent('#kit-card-count')).trim() === '0 of 3 done · install, no crate', 'install: header "0 of 3 done · install, no crate"');
+  const ikp = (await jobDoc(page)).kitProgress;
+  assert(ikp && ikp.noCrate === true && !('orderNum' in ikp), 'install: noCrate mark saved on the job doc, without orderNum: ' + JSON.stringify(ikp));
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  assert(await page.isHidden('#kits-btn'), 'install: the mark alone does not put the job on Kits to pack');
+  await page.click('.project-card');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  await page.click('.kit-row-btn[data-step="packKit"]');
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  await page.click('#kits-btn');
+  const ik = await page.$$eval('#kits-list .kits-row', rs => rs.map(r => r.textContent.trim()));
+  assert(ik.length === 1 && /1 of 3$/.test(ik[0]), 'install: Kits to pack counts to 3: ' + ik[0]);
+  await page.click('.kits-row');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  await page.click('.project-card');
+  await page.waitForSelector('#content-screen:not([hidden])');
+  await page.evaluate(async () => { for (const s of getDisplaySheets()) await Storage.set(s.fileKey, 'sheet', { status: 'complete', completedAt: new Date().toISOString(), operator: 'Collin', notes: '' }); rerenderCurrent(); });
+  await page.click('.kit-row-btn[data-step="packHardware"]');
+  await page.waitForTimeout(100);
+  assert((await page.textContent('#kit-card-count')).trim() === '3 of 3 done · install, no crate' && await page.isVisible('#kit-card-ready'), 'install: 3 of 3 shows "Kit is packed and ready to go."');
+  if (SHOTS) await page.locator('#kit-card').screenshot({ path: join(SHOTS, 'kit-card-install.png') });
+  await page.click('#back-to-projects-btn');
+  await page.waitForSelector('#projects-screen:not([hidden])');
+  await page.waitForTimeout(100);
+  assert(await page.isHidden('#kits-btn'), 'install: at 3 of 3 the kit leaves Kits to pack');
+  // an older Apps Script (no delivery field): the stored mark still decides
+  await page.evaluate(() => { window.__delivery = 'omit'; });
+  await reopen(page);
+  assert((await rows(page)).length === 3 && (await jobDoc(page)).kitProgress.noCrate === true, 'install, lookup without delivery: stored mark keeps 3 rows and is not cleared');
+  // the order changes to ship: the mark is cleared and all five come back
+  await page.evaluate(() => { window.__delivery = 'ship'; });
+  await reopen(page);
+  assert((await rows(page)).length === 5 && !('noCrate' in (await jobDoc(page)).kitProgress), 'install changed to ship: mark cleared, five rows again');
+  await page.close();
+
+  // switching from an install job to a ship job: the install's lookup never reaches the ship job (slow lookup)
+  page = await freshWithOrder([sample, sample2, sampleB], 'install');
+  await page.evaluate(() => { window.__deliveryBy = { '1195': 'install', '1196': 'ship' }; window.__slowLookup = true; });
+  const openJob = async (re) => {
+    if (await page.isVisible('#back-to-projects-btn')) await page.click('#back-to-projects-btn');
+    await page.waitForSelector('#projects-screen:not([hidden])');
+    await page.locator('.project-card', { hasText: re }).first().click();
+    await page.waitForSelector('#content-screen:not([hidden])');
+  };
+  await openJob('1195');
+  await page.waitForTimeout(600);
+  assert((await rows(page)).length === 3, 'switch: install job 1195 shows three rows');
+  await openJob('1196');
+  await page.waitForTimeout(50);
+  const midRows = (await rows(page)).length;
+  const bDoc = await jobDoc(page);
+  const mid = await page.evaluate(() => currentProject);
+  assert(/1196/.test(mid) && midRows === 5 && !(bDoc && bDoc.kitProgress && bDoc.kitProgress.noCrate), 'switch: before its own lookup answers, ship job 1196 shows five rows and gets no mark: ' + mid + ' ' + midRows + ' ' + JSON.stringify(bDoc));
+  await page.waitForTimeout(600);
+  assert((await rows(page)).length === 5, 'switch: after its lookup, ship job 1196 still shows five rows');
+  await page.close();
+
+  for (const dl of ['ship', 'pickup', null]) {
+    page = await freshWithOrder([sample, sample2], dl);
+    const n = (await rows(page)).length;
+    const kp = (await jobDoc(page) || {}).kitProgress || {};
+    assert(n === 5 && (await page.textContent('#kit-card-count')).trim() === '0 of 5 done' && !('noCrate' in kp), `${dl === null ? 'blank' : dl} order: all five rows, no mark`);
+    if (SHOTS && dl === 'ship') await page.locator('#kit-card').screenshot({ path: join(SHOTS, 'kit-card-ship.png') });
+    await page.close();
+  }
 
   await browser.close();
 }
