@@ -82,6 +82,7 @@ test('valid sign-in and known order returns the five fields', () => {
     order: {
       orderNum: '1199', customer: 'Jane Sample',
       vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806',
+      installer: 'unknown',
     },
   });
 });

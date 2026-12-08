@@ -25,7 +25,12 @@ function sheetRows(a1, rows) {
   const blank = ['', '', '', '', '', ''];
   return [[a1, '', '', '', '', ''], blank, blank,
     ['', 'Order #', 'Customer', '', 'Van', 'Kit'],
-    ...rows.map(r => ['', r[0], r[1], '', r[2], r[3]])];
+    ...rows.map(r => {
+      const row = ['', r[0], r[1], '', r[2], r[3]];
+      // r[4], when given, is column V (index 21); r[5] = text for Order Log column V
+      if (r.length > 4) { while (row.length < 21) row.push(''); row.push(r[4]); }
+      return row;
+    })];
 }
 
 const ORDER_LOG = sheetRows('', [
@@ -78,7 +83,7 @@ test('placeholder feed id: feed never opened, result has no new fields', () => {
   const r = ask(ctx, '1199');
   assert.deepEqual(r, { ok: true, order: {
     orderNum: '1199', customer: 'Jane Sample',
-    vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806' } });
+    vanRaw: '39 Ford E350 SWB Pass', vanKey: '39', assembly: '3806', installer: 'unknown' } });
   assert.deepEqual(ctx.opened, ['ORDERLOG1']);
 });
 
@@ -264,4 +269,50 @@ test('response carries only the one order: no other rows, customers or sheet ids
   assert.ok(!text.includes('Zed Other'));
   assert.ok(!text.includes('1300'));
   assert.ok(!text.includes(FEED_ID));
+});
+
+// Installer answer (ticket 04): feed column V, index 21.
+const installerFor = (v) => ask(makeCtx({ feed: sheetRows(fresh(), [['1199', 'Pat Sample', '39: Ford Transit 148"', '3806', v]]) }), '1199');
+
+test('feed column V Yes / No / " yes " map to yes / no / yes', () => {
+  assert.equal(installerFor('Yes').order.installer, 'yes');
+  assert.equal(installerFor('No').order.installer, 'no');
+  assert.equal(installerFor(' yes ').order.installer, 'yes');
+  assert.equal(installerFor('NO').order.installer, 'no');
+});
+
+test('feed column V blank or junk is unknown', () => {
+  assert.equal(installerFor('').order.installer, 'unknown');
+  assert.equal(installerFor('maybe').order.installer, 'unknown');
+  assert.equal(installerFor(undefined).order.installer, 'unknown');
+});
+
+test('old feed row with only 21 cells is unknown', () => {
+  const feed = sheetRows(fresh(), FEED_PAT);
+  feed[4] = [...feed[4], ...Array(21 - feed[4].length).fill('')];
+  assert.equal(feed[4].length, 21);
+  const r = ask(makeCtx({ feed }), '1199');
+  assert.equal(r.order.source, 'feed');
+  assert.equal(r.order.installer, 'unknown');
+});
+
+test('Order Log fallback is unknown even when its column V has text', () => {
+  const orderLog = sheetRows('', [['1199', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
+  const r = ask(makeCtx({ orderLog, feed: sheetRows(fresh(), []) }), '1199');
+  assert.equal(r.order.source, 'orderLog');
+  assert.equal(r.order.installer, 'unknown');
+});
+
+test('feed off: Order Log column V text is ignored, installer unknown', () => {
+  const orderLog = sheetRows('', [['1199', 'Jane Sample', '39 Ford E350 SWB Pass', '3806', 'Yes']]);
+  const r = ask(makeCtx({ feedId: null, orderLog }), '1199');
+  assert.equal(r.order.installer, 'unknown');
+});
+
+test('conflict answer has no installer field', () => {
+  const feed = sheetRows(fresh(), [['1199', 'Pat Sample', '22: Ford Transit 148"', '3806', 'Yes']]);
+  const r = ask(makeCtx({ feed }), '1199');
+  assert.ok(r.conflict);
+  assert.equal(r.order, null);
+  assert.ok(!JSON.stringify(r).includes('installer'));
 });

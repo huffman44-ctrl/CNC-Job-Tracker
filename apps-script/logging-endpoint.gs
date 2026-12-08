@@ -351,9 +351,10 @@ function sanitizeTabName(name) {
  * Look up ONE order: the Sticker Feed first (when configured), then the live
  * VanLab Order Log. Auth note: the repo (and ENDPOINT_CONFIG.token) is public,
  * so this action additionally demands a Firebase ID token and verifies it with
- * Google before reading anything. Returns only the printing fields plus source
- * and feed freshness (or a conflict when the two sources disagree) — no bulk
- * read exists.
+ * Google before reading anything. Returns only the printing fields plus
+ * installer ('yes' | 'no' | 'unknown'; only the Sticker Feed's column V can say
+ * yes or no), source and feed freshness (or a conflict when the two sources
+ * disagree) — no bulk read exists.
  */
 function lookupOrder(body) {
   if (ORDER_LOG_SPREADSHEET_ID.startsWith('PASTE') || FIREBASE_API_KEY.startsWith('PASTE')) {
@@ -366,7 +367,11 @@ function lookupOrder(body) {
   const feedOn = !FEED_SPREADSHEET_ID.startsWith('PASTE');
   if (!feedOn) {
     const only = readOrderLogOrder_(wanted, false);
-    if (only.state === 'found') return { ok: true, order: orderFields_(only.row) };
+    if (only.state === 'found') {
+      const o = orderFields_(only.row);
+      o.installer = 'unknown';
+      return { ok: true, order: o };
+    }
     if (only.state === 'unreadable') return { ok: false, error: only.error };
     return { ok: false, error: 'order ' + String(body.orderNum) + ' not found in Order Log' };
   }
@@ -377,6 +382,7 @@ function lookupOrder(body) {
 
   if (!feed.order) {
     if (logOrder) {
+      logOrder.installer = 'unknown';
       logOrder.source = 'orderLog';
       logOrder.feedUpdatedAt = feed.updatedAt;
       logOrder.feedStale = feed.stale;
@@ -407,6 +413,7 @@ function lookupOrder(body) {
     vanRaw: feed.order.vanRaw,
     vanKey: feed.order.vanKey,
     assembly: feed.order.assembly,
+    installer: feed.order.installer,
     source: 'feed',
     feedUpdatedAt: feed.updatedAt,
     feedStale: feed.stale,
@@ -455,6 +462,14 @@ function readOrderLogOrder_(wanted, catchErrors) {
   return row ? { state: 'found', row: row } : { state: 'none' };
 }
 
+// Sticker Feed column V (index 21): 'Yes' / 'No' = does the order go to an installer.
+// Anything else, including a missing cell on an old 21-cell row, is 'unknown'.
+// Feed only: Order Log rows use column V for something else.
+function installerAnswer_(cell) {
+  const t = cellText_(cell).toLowerCase();
+  return t === 'yes' ? 'yes' : t === 'no' ? 'no' : 'unknown';
+}
+
 // Feed read for one order. Never throws and never logs: any problem is "no row".
 // Returns { order: fields | null, updatedAt: ISO or '', stale: boolean }.
 function readFeedOrder_(wanted) {
@@ -468,6 +483,7 @@ function readFeedOrder_(wanted) {
       const num = cellText_(values[i][1]);
       if (!num || normalizeOrderId(num) !== wanted) continue;
       const fields = orderFields_(values[i]);
+      fields.installer = installerAnswer_(values[i][21]);
       if (fields.vanRaw && fields.vanKey && fields.assembly) order = fields;
     }
     return {
