@@ -2351,7 +2351,8 @@ async function vanlabPrintPacking() {
     const template = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     vanlabSetStatus('Stamping the packing list…');
     const qrLinks = ManualLinks.linksFor(vanKey, order.assembly, { installer: order.installer, orderNum: order.orderNum });
-    const bytes = await PackingPdf.stampPdf(template, order, qrLinks);
+    const stamped = {};
+    const bytes = await PackingPdf.stampPdf(template, order, qrLinks, stamped);
     if (ep !== vanlabEpoch) return;
     if (vanlabPackingBlobUrl) URL.revokeObjectURL(vanlabPackingBlobUrl);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
@@ -2361,7 +2362,7 @@ async function vanlabPrintPacking() {
       return;
     }
     vanlabMarkPrinted('packing', jobName);
-    vanlabSetStatus(`Packing list${order.orderNum ? ' for order ' + order.orderNum : ''} ready${qrLinks.some((l) => l.kind === 'issue') ? ' with the installer QR' : ''} — print the opened PDF on the shop-floor letter printer at 100% scale.`);
+    vanlabSetStatus(VanlabBar.packingReady(order, { issueQr: qrLinks.some((l) => l.kind === 'issue'), qrsDrawn: stamped.qrsDrawn }));
   } catch (err) {
     if (stage === 'fetch') {
       const why = err.endpointError ? err.message : 'network problem — is the internet up?';

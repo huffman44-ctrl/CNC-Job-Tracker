@@ -183,3 +183,17 @@ test('a link whose QR cannot be made still returns a PDF (never stops the packin
   const out = await ctx.PackingPdf.stampPdf(await makeSized(ctx, 792, 612), ORDER, [KIT, bad]);
   assert.equal(new TextDecoder().decode(out.slice(0, 5)), '%PDF-');
 });
+
+test('stampPdf reports whether the QRs were drawn, so the status never claims a QR that failed', async () => {
+  const ctx = load();
+  const ok = {};
+  await ctx.PackingPdf.stampPdf(await makeSized(ctx, 792, 612), ORDER, [KIT, ISSUE], ok);
+  assert.equal(ok.qrsDrawn, true);
+  const failed = {};
+  const bad = { kind: 'issue', caption: 'x', url: 'x'.repeat(5000) };
+  await ctx.PackingPdf.stampPdf(await makeSized(ctx, 792, 612), ORDER, [KIT, bad], failed);
+  assert.equal(failed.qrsDrawn, false);
+  const none = {};
+  await ctx.PackingPdf.stampPdf(await makeSized(ctx, 792, 612), ORDER, [], none);
+  assert.equal(none.qrsDrawn, false);
+});

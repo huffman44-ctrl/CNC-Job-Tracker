@@ -7,6 +7,7 @@
  *   record(by, at) / printedFrom(jobDoc)   the { at, by } print records kept on jobs/{jobKey}.vanlabPrinted
  *   itemView(kind, rec, opts)      one button: { title: '✓ Crate label', done, action: 'Reprint', note: 'Printed by Collin, 10:42 AM', canUndo }
  *   sourceNote / customerLine / ageWords / staleNote / checkedNote / successStatus / conflictText   the lookup's wording: which source, how old the feed is, Order Log unchecked, the feed-vs-Order-Log disagreement
+ *   packingReady(order, opts)      the line after the packing PDF opens; says whether the installer issue QR is on it
  *   barState(printed, opts)        { allDone, collapsed } — the bar folds to one line once the kit is printed
  * No DOM, no Firestore, no clock. Browser global `VanlabBar`; module.exports for node --test.
  */
@@ -86,9 +87,26 @@ const VanlabBar = (() => {
     const inst = order && order.installer;
     const installerNote = inst === 'yes' ? 'Includes the installer issue QR.'
       : inst === 'no' ? ''
-      : "Couldn't read the Installer box (this order came from the Order Log), so no installer QR.";
+      // A feed row can leave column V blank too (or an endpoint older than the column), so name the right source.
+      : order && order.source === 'feed'
+        ? "Couldn't read the Installer box (the CRM feed didn't say), so no installer QR."
+        : "Couldn't read the Installer box (this order came from the Order Log), so no installer QR.";
     const notes = [staleNote(order, now), checkedNote(order), installerNote].filter(Boolean);
     return [head + ' — ' + END].concat(notes).join(' ');
+  }
+
+  // The line after the packing PDF opens. opts.issueQr: an installer issue link was asked for;
+  // opts.qrsDrawn: PackingPdf.stampPdf drew the QRs. A manual van pick has no installer answer,
+  // so it gets the same "couldn't read" note as an unknown one; a DIY order ('no') reads as before.
+  function packingReady(order, opts) {
+    const o = opts || {};
+    const num = order && order.orderNum ? ' for order ' + order.orderNum : '';
+    const drawn = !!(o.issueQr && o.qrsDrawn);
+    const line = 'Packing list' + num + ' ready' + (drawn ? ' with the installer QR' : '')
+      + ' — print the opened PDF on the shop-floor letter printer at 100% scale.';
+    if (drawn || (order && order.installer === 'no')) return line;
+    if (o.issueQr) return line + " The QR codes couldn't be drawn, so this copy has no installer QR.";
+    return line + " No installer QR: couldn't read the Installer box.";
   }
 
   function conflictText(conflict) {
@@ -144,7 +162,7 @@ const VanlabBar = (() => {
     return { allDone, collapsed: allDone && !expanded };
   }
 
-  return { forJob, heading, buttonTitle, stickerCount, record, printedFrom, when, itemView, barState, sourceNote, customerLine, ageWords, staleNote, checkedNote, successStatus, conflictText, KINDS: Object.keys(TITLES) };
+  return { forJob, heading, buttonTitle, stickerCount, record, printedFrom, when, itemView, barState, sourceNote, customerLine, ageWords, staleNote, checkedNote, successStatus, packingReady, conflictText, KINDS: Object.keys(TITLES) };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = VanlabBar;

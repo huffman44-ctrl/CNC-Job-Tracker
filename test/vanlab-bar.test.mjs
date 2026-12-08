@@ -210,6 +210,37 @@ test('successStatus explains the missing installer QR when installer is unknown 
   }
 });
 
+test('successStatus on a feed answer with a blank Installer box does not blame the Order Log', () => {
+  const s = VanlabBar.successStatus({ customer: 'Pat Sample', source: 'feed', installer: 'unknown' }, NOW);
+  assert.equal(s, 'Pat Sample (from the CRM feed) \u2014 ' + END_TEXT
+    + " Couldn't read the Installer box (the CRM feed didn't say), so no installer QR.");
+});
+
+// The line after the packing PDF opens (spec 5: "with the installer QR" only when one was drawn;
+// a manual van pick or an unread box says so instead of staying silent).
+const READY_END = ' \u2014 print the opened PDF on the shop-floor letter printer at 100% scale.';
+
+test('packingReady says "with the installer QR" only when the issue QR was drawn', () => {
+  assert.equal(VanlabBar.packingReady({ orderNum: '9101', installer: 'yes' }, { issueQr: true, qrsDrawn: true }),
+    'Packing list for order 9101 ready with the installer QR' + READY_END);
+  assert.equal(VanlabBar.packingReady({ orderNum: '9101', installer: 'yes' }, { issueQr: true, qrsDrawn: false }),
+    'Packing list for order 9101 ready' + READY_END + " The QR codes couldn't be drawn, so this copy has no installer QR.");
+});
+
+test('packingReady for a DIY order reads exactly as before', () => {
+  assert.equal(VanlabBar.packingReady({ orderNum: '9101', installer: 'no' }, { issueQr: false, qrsDrawn: true }),
+    'Packing list for order 9101 ready' + READY_END);
+});
+
+test('packingReady for an unread box or a manual van pick says there is no installer QR', () => {
+  const NOTE = " No installer QR: couldn't read the Installer box.";
+  assert.equal(VanlabBar.packingReady({ orderNum: '9101', installer: 'unknown' }, { issueQr: false, qrsDrawn: true }),
+    'Packing list for order 9101 ready' + READY_END + NOTE);
+  assert.equal(VanlabBar.packingReady({ orderNum: '9102', customer: 'Pat Sample', assembly: '' }, { issueQr: false, qrsDrawn: false }),
+    'Packing list for order 9102 ready' + READY_END + NOTE);
+  assert.equal(VanlabBar.packingReady({ orderNum: '' }, {}), 'Packing list ready' + READY_END + NOTE);
+});
+
 test('conflictText names both sources and says to pick by hand; blanks read as none', () => {
   const t = VanlabBar.conflictText({
     orderNum: '1195', customer: 'Pat Sample',

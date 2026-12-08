@@ -107,7 +107,10 @@ const PackingPdf = (() => {
     });
   }
 
-  async function stampPdf(templateBytes, order, links = []) {
+  // result (optional) gets qrsDrawn: true only when the QRs were drawn, so the
+  // print status never claims an installer QR that the try/catch below skipped.
+  async function stampPdf(templateBytes, order, links = [], result = {}) {
+    result.qrsDrawn = false;
     const doc = await PDFLib.PDFDocument.load(templateBytes);
     const bold = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
     const regular = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -123,7 +126,7 @@ const PackingPdf = (() => {
     });
     // A QR problem must never stop a packing list from printing.
     if (links && links.length) {
-      try { drawQrs(page, links, bold, regular); } catch (err) { console.warn('Packing list QR skipped:', err); }
+      try { drawQrs(page, links, bold, regular); result.qrsDrawn = true; } catch (err) { console.warn('Packing list QR skipped:', err); }
     }
     // Same uncompressed-objects choice as sticker-pdf.js: keeps the PDF
     // introspectable by the page-count test and plain-text tooling.
