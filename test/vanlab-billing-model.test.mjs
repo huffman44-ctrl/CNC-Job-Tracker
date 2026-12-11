@@ -498,7 +498,7 @@ test('unbilled design/CAM hours on a VanLab job go to needsAttention (VanLab bil
 });
 
 // ---- the kit buyer's name (Travis 2026-12-11; fake names only — public repo) ----
-test('buyer name: the CRM copy name rides on the kit line facts only', () => {
+test('buyer name: the sticker-lookup name rides on the kit line facts only', () => {
   const r = one(base({ orders: { '1213': lookup({ buyerName: 'Jane Testperson' }) } }));
   assert.equal(r.state, 'ready');
   assert.equal(r.lines[0].facts.buyerName, 'Jane Testperson');

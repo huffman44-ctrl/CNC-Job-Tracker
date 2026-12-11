@@ -163,6 +163,7 @@ const VanlabCard = (() => {
       if (o.getIdToken) getIdToken = o.getIdToken;
       if (o.endpoint) endpoint = o.endpoint;
       if (o.onChange) onChange = o.onChange;
+      if (typeof o.nameWaitMs === 'number') nameWaitMs = o.nameWaitMs;
     }
 
     async function loadPrices() {
@@ -184,7 +185,14 @@ const VanlabCard = (() => {
     }
 
     // The kit buyer's name for the kit line, from the sticker lookup (the billing lookup doesn't carry it).
-    // Never fails the order: no name, a conflict without one, or any error is just ''.
+    // Never fails or holds up the order: no name, a conflict without one, any error, or no answer within
+    // nameWaitMs is just '' (the kit line then reads as before).
+    let nameWaitMs = 8000;
+    function buyerNameWithin(n) {
+      let timer;
+      const late = new Promise(res => { timer = setTimeout(() => res(''), nameWaitMs); });
+      return Promise.race([buyerNameOf(n), late]).finally(() => clearTimeout(timer));
+    }
     async function buyerNameOf(n) {
       if (!endpoint || typeof endpoint.lookupOrder !== 'function') return '';
       try {
@@ -198,7 +206,7 @@ const VanlabCard = (() => {
       const mine = gen;
       const req = seq[n] = (seq[n] || 0) + 1;
       inFlight.add(n);
-      const name = buyerNameOf(n);
+      const name = buyerNameWithin(n);
       let result;
       try {
         const r = await endpoint.vanlabOrder(n, await getIdToken());

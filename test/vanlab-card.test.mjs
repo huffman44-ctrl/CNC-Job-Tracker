@@ -472,3 +472,38 @@ test('lookup: a failed or not-found order never gets a name', async () => {
   await t.c.ensureLookups(['1213']);
   assert.deepEqual(t.c.orders['1213'], { notFound: true });
 });
+
+test('lookup: a slow name lookup never holds the order up', async () => {
+  const endpoint = {
+    vanlabPrices: async () => prices(),
+    vanlabOrder: async n => ({ orderNum: n, vanKey: '30' }),
+    lookupOrder: () => new Promise(() => {}),   // never answers
+  };
+  const c = VanlabCard.create();
+  c.init({ getIdToken: async () => 't', endpoint, onChange() {}, nameWaitMs: 20 });
+  await c.ensureLookups(['1213']);
+  assert.deepEqual(c.orders['1213'], { orderNum: '1213', vanKey: '30' });
+});
+
+test('lookup: a name arriving after reset or checkAgain is dropped with its order', async () => {
+  const gates = [];
+  const endpoint = {
+    vanlabPrices: async () => prices(),
+    vanlabOrder: async n => ({ orderNum: n, vanKey: '30' }),
+    lookupOrder: () => new Promise(res => gates.push(res)),
+  };
+  const c = VanlabCard.create();
+  c.init({ getIdToken: async () => 't', endpoint, onChange() {} });
+  const first = c.ensureLookups(['1213']);
+  await tick();
+  const second = c.checkAgain('1213');
+  await tick();
+  gates[1]({ customer: 'Sam Fakename' }); await second;
+  gates[0]({ customer: 'Jane Testperson' }); await first;
+  assert.equal(c.orders['1213'].buyerName, 'Sam Fakename');
+  const third = c.checkAgain('1213');
+  await tick();
+  const reset = c.reset();
+  gates[2]({ customer: 'Jane Testperson' }); await third; await reset;
+  assert.deepEqual(c.orders, {});
+});

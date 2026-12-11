@@ -311,7 +311,7 @@ test('buyer name: blank, missing or not text leaves the kit line as before', () 
 });
 
 test('buyer name: line breaks and tabs become single spaces; a comma is quoted in the CSV', () => {
-  const priced = VanlabPricing.priceOrder(order({ buyerName: '  Testperson,\tJane \r\n Q  ' }));
+  const priced = VanlabPricing.priceOrder(order({ buyerName: '  Testperson,\tJane \r\n\u0085\u2028 Q  ' }));
   const lines = InvoiceLines.finalize(priced, {});
   assert.equal(lines[0].description, 'Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q');
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3700, customerName: 'VanLab Holdings', invoiceDate: '2026-12-11', dueDate: '2026-12-18', lines });

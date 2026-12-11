@@ -63,9 +63,10 @@ const VanlabPricing = (() => {
       type, quantity, rate: r, amount: P.round2(quantity * r), serviceDate: '', jobKeys: [], facts: { ...base, ...facts },
     });
 
-    // The kit buyer's name (from the CRM copy) rides on the kit line only; blank or not text = the line as before.
+    // The kit buyer's name (from the sticker lookup: Sticker Feed, else Order Log) rides on the kit line only;
+    // blank or not text = the line as before. Control characters and Unicode line breaks become one space.
     const bn = input && input.buyerName;
-    const buyerName = typeof bn === 'string' ? bn.replace(/[\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    const buyerName = typeof bn === 'string' ? bn.replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
     add('vanlabKit', kitSheets, cut, buyerName ? { buyerName } : {});
     if (!install) {
       add('vanlabCrate', crateSheets, cut, {});
