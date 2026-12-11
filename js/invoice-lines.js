@@ -109,7 +109,9 @@ const InvoiceLines = (() => {
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function buildQuickBooksCsv({ number, customerName, invoiceDate, dueDate, lines }) {
-    const headers = ['Invoice No.', 'Customer', 'Invoice Date', 'Due Date', 'Item(Product/Service)', 'Item Description', 'Item Quantity', 'Item Rate', 'Item Amount', 'Taxable', 'Service Date'];
+    // '*Customer', not 'Customer': QuickBooks maps a plain 'Customer' column to its "Note to customer" field and
+    // leaves the real Customer field unmapped; '*Customer' maps to Customer (Travis's Map Fields test, 2026-12-11).
+    const headers = ['Invoice No.', '*Customer', 'Invoice Date', 'Due Date', 'Item(Product/Service)', 'Item Description', 'Item Quantity', 'Item Rate', 'Item Amount', 'Taxable', 'Service Date'];
     const rows = lines.map(l => {
       const qty = l.quantity || 1;
       return [number, customerName, mdy(invoiceDate), mdy(dueDate), l.qbItem, l.description, qty, l.rate, l.amount, l.taxable, mdy(l.serviceDate)];

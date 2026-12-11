@@ -66,7 +66,7 @@ function parseCsv(text) {
   if (f !== '' || row.length) { row.push(f); rows.push(row); }
   return rows;
 }
-const QB_HEADERS = 'Invoice No.,Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date';
+const QB_HEADERS = 'Invoice No.,*Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date';
 
 let browser;
 let dialogs = [];

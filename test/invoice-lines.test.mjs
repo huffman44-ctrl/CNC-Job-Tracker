@@ -42,7 +42,7 @@ test('Example C CSV is byte-exact', () => {
   const lines = InvoiceLines.finalize(priced, ctx);
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3612, customerName: 'Northlight Studios', invoiceDate: '2026-10-06', dueDate: '2026-10-06', lines });
   const EXPECTED = [
-    'Invoice No.,Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date',
+    'Invoice No.,*Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date',
     '3612,Northlight Studios,10/06/2026,10/06/2026,CNC Router Work,"CNC cutting — 14 sheets (NL_Bridge_Wall_Panels 10, NL_Corridor_Arches 4), 48-hour rush on NL_Corridor_Arches, Weekend (+50%) on 1 sheet",1,1527.5,1527.5,N,10/03/2026',
     '3612,Northlight Studios,10/06/2026,10/06/2026,Digital Design,Design — Corridor arch drawings (1.5 hrs @ $150/hr) + Rush (+50%),1,337.5,337.5,N,',
   ].join('\r\n');
