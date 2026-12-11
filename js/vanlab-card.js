@@ -130,7 +130,7 @@ const VanlabCard = (() => {
     if (card.startMissing) notes.push('Set the VanLab start date in Settings › Customers before billing VanLab here.');
     if (card.billedOutside) notes.push(`${VPR.CUSTOMER_NAME} is still set to Billed outside this app (Settings › Customers) — untick it to bill here.`);
     if (card.pricesError) notes.push(`Couldn't read the cost sheet — ${card.pricesError}.`);
-    if (card.busyInvoice != null) notes.push(`Finish invoice ${card.busyInvoice} first — Imported OK or Cancel.`);
+    if (card.busyInvoice != null) notes.push(`Finish invoice ${card.busyInvoice} first — Imported OK or Cancel, at the top of this screen.`);
     const billOk = !!ui.dataOk && !card.startMissing && !card.billedOutside && !card.pricesError && card.busyInvoice == null;
     const noteHtml = notes.map(n => `<p class="billing-card-note vl-note">${esc(n)}</p>`).join('');
     const msg = ui.message ? `<p class="billing-row-error vl-message">${esc(ui.message)}</p>` : '';

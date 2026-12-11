@@ -121,7 +121,7 @@ test('card notes: prices error — Bill disabled', () => {
 
 test('card notes: busy invoice — Bill disabled', () => {
   const html = VanlabCard.cardHtml(card([readyRow()], { busyInvoice: 3640 }), UI());
-  assert.ok(has(html, 'Finish invoice 3640 first — Imported OK or Cancel.'));
+  assert.ok(has(html, 'Finish invoice 3640 first — Imported OK or Cancel, at the top of this screen.'));
   assert.ok(billDisabled(html));
 });
 
