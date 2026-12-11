@@ -131,11 +131,11 @@ test('words + CSV match QuickBooks 3627', () => {
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3627, customerName: VanlabPricing.CUSTOMER_NAME, invoiceDate: '2026-11-28', dueDate: '2026-11-28', lines });
   const rows = csv.split('\r\n');
   assert.equal(rows.length, 6);
-  assert.equal(rows[1], '3627,VanLab Holdings,11/28/2026,11/28/2026,CNC Router Work,Cut Mercedes Sprinter 170 N/S Kit - Order 1213,15,125,1875,N,');
-  assert.equal(rows[2], '3627,VanLab Holdings,11/28/2026,11/28/2026,CNC Router Work,Cut Mercedes Sprinter 170 N/S Crate,3,125,375,N,');
-  assert.equal(rows[3], '3627,VanLab Holdings,11/28/2026,11/28/2026,Materials,Plywood For Crate,3.5,65,227.5,N,');
-  assert.match(rows[4], /,Materials,"Hardware = Screws, Hinges, Battens, Etc",1,425\.78,425\.78,N,$/);
-  assert.match(rows[5], /,Labor,"Sanding, Packaging, Crate build, Crate feet",1,325,325,N,$/);
+  assert.equal(rows[1], '3627,VanLab Holdings,11/28/2026,11/28/2026,CNC Router Work,Cut Mercedes Sprinter 170 N/S Kit - Order 1213,15,125,1875,N,,');
+  assert.equal(rows[2], '3627,VanLab Holdings,11/28/2026,11/28/2026,CNC Router Work,Cut Mercedes Sprinter 170 N/S Crate,3,125,375,N,,');
+  assert.equal(rows[3], '3627,VanLab Holdings,11/28/2026,11/28/2026,Materials,Plywood For Crate,3.5,65,227.5,N,,');
+  assert.match(rows[4], /,Materials,"Hardware = Screws, Hinges, Battens, Etc",1,425\.78,425\.78,N,,$/);
+  assert.match(rows[5], /,Labor,"Sanding, Packaging, Crate build, Crate feet",1,325,325,N,,$/);
 });
 
 test('words: hex kit, install labor, extras', () => {
@@ -315,5 +315,5 @@ test('buyer name: line breaks and tabs become single spaces; a comma is quoted i
   const lines = InvoiceLines.finalize(priced, {});
   assert.equal(lines[0].description, 'Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q');
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3700, customerName: 'VanLab Holdings', invoiceDate: '2026-12-11', dueDate: '2026-12-18', lines });
-  assert.equal(csv.split('\r\n')[1], '3700,VanLab Holdings,12/11/2026,12/18/2026,CNC Router Work,"Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q",15,125,1875,N,');
+  assert.equal(csv.split('\r\n')[1], '3700,VanLab Holdings,12/11/2026,12/18/2026,CNC Router Work,"Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q",15,125,1875,N,,');
 });

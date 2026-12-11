@@ -42,9 +42,9 @@ test('Example C CSV is byte-exact', () => {
   const lines = InvoiceLines.finalize(priced, ctx);
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3612, customerName: 'Northlight Studios', invoiceDate: '2026-10-06', dueDate: '2026-10-06', lines });
   const EXPECTED = [
-    'Invoice No.,*Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date',
-    '3612,Northlight Studios,10/06/2026,10/06/2026,CNC Router Work,"CNC cutting — 14 sheets (NL_Bridge_Wall_Panels 10, NL_Corridor_Arches 4), 48-hour rush on NL_Corridor_Arches, Weekend (+50%) on 1 sheet",1,1527.5,1527.5,N,10/03/2026',
-    '3612,Northlight Studios,10/06/2026,10/06/2026,Digital Design,Design — Corridor arch drawings (1.5 hrs @ $150/hr) + Rush (+50%),1,337.5,337.5,N,',
+    'Invoice No.,Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date,Note to customer',
+    '3612,Northlight Studios,10/06/2026,10/06/2026,CNC Router Work,"CNC cutting — 14 sheets (NL_Bridge_Wall_Panels 10, NL_Corridor_Arches 4), 48-hour rush on NL_Corridor_Arches, Weekend (+50%) on 1 sheet",1,1527.5,1527.5,N,10/03/2026,',
+    '3612,Northlight Studios,10/06/2026,10/06/2026,Digital Design,Design — Corridor arch drawings (1.5 hrs @ $150/hr) + Rush (+50%),1,337.5,337.5,N,,',
   ].join('\r\n');
   assert.equal(csv, EXPECTED);
   assert.ok(!csv.startsWith(InvoiceLines.BOM));
@@ -139,7 +139,7 @@ test('labor wording when an earlier bill already charged the minimum (spec 2026-
   assert.equal(rushed.description, 'Design (0.5 hrs, covered by the 1-hr minimum)');
   // the CSV carries the 0 amount as a plain 0
   const csv = InvoiceLines.buildQuickBooksCsv({ number: 3700, customerName: 'Northlight Studios', invoiceDate: '2026-10-06', dueDate: '2026-10-06', lines: [zero] });
-  assert.match(csv.split('\r\n')[1], /,1,0,0,N,$/);
+  assert.match(csv.split('\r\n')[1], /,1,0,0,N,,$/);
 });
 
 test('weekEnding: cutting line reads exactly "Week ending M/D/YYYY"; other fields and labor unchanged', () => {

@@ -66,7 +66,7 @@ function parseCsv(text) {
   if (f !== '' || row.length) { row.push(f); rows.push(row); }
   return rows;
 }
-const QB_HEADERS = 'Invoice No.,*Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date';
+const QB_HEADERS = 'Invoice No.,Customer,Invoice Date,Due Date,Item(Product/Service),Item Description,Item Quantity,Item Rate,Item Amount,Taxable,Service Date,Note to customer';
 
 let browser;
 let dialogs = [];
@@ -321,7 +321,7 @@ async function main() {
   const buf = readFileSync(await dl.path());
   assert(buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF, '6 file starts with the UTF-8 BOM (EF BB BF)');
   const csvRows = parseCsv(buf.toString('utf8').replace(/^\ufeff/, '')).filter(r => r.length > 1 || r[0] !== '');
-  assert(csvRows[0].join(',') === QB_HEADERS, '6 line 1 is the 11 QuickBooks headers');
+  assert(csvRows[0].join(',') === QB_HEADERS, '6 line 1 is the 12 QuickBooks headers');
   const dataRows = csvRows.slice(1);
   assert(dataRows.length > 0 && dataRows.every(r => r[0] === '3605' && r[1] === 'Northlight Studios'), `6 every data row (${dataRows.length}) starts "3605,Northlight Studios,"`);
   const sum = Math.round(dataRows.reduce((s, r) => s + parseFloat(r[8]), 0) * 100) / 100;
