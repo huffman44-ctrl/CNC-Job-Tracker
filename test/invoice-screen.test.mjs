@@ -54,7 +54,9 @@ test('refusalInfo maps the codes to the brief texts', () => {
 
 test('dueState: picks and custom validation', () => {
   assert.deepEqual(IS.dueState({ term: 'receipt', invoiceYmd: '2026-10-05' }), { ok: true, dueDate: '2026-10-05', message: '' });
+  assert.equal(IS.dueState({ term: 'net7', invoiceYmd: '2026-10-05' }).dueDate, '2026-10-12');
   assert.equal(IS.dueState({ term: 'net15', invoiceYmd: '2026-10-05' }).dueDate, '2026-10-20');
+  assert.equal(IS.dueState({ term: 'custom', customYmd: '', invoiceYmd: '2026-10-05' }).message, 'Pick a due date, or choose Due upon receipt, Net 7, Net 15 or Net 30.');
   assert.equal(IS.dueState({ term: 'net30', invoiceYmd: '2026-10-05' }).dueDate, '2026-11-04');
   assert.equal(IS.dueState({ term: 'custom', customYmd: '2026-12-01', invoiceYmd: '2026-10-05' }).dueDate, '2026-12-01');
   assert.equal(IS.dueState({ term: 'custom', customYmd: '', invoiceYmd: '2026-10-05' }).ok, false);

@@ -8,7 +8,7 @@ const InvoiceLines = (() => {
   const PU = typeof PathUtils !== 'undefined' ? PathUtils : require('./path-utils.js');
 
   const BOM = '\ufeff';
-  const DUE_TERMS = { receipt: 0, net15: 15, net30: 30 };
+  const DUE_TERMS = { receipt: 0, net7: 7, net15: 15, net30: 30 };
   const MIXED_MSG = 'Materials on this bill are taxed differently — bill those jobs separately.';
 
   const registry = {};

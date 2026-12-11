@@ -19,7 +19,7 @@ const InvoiceScreen = (() => {
   const TOO_BIG = "That's more than 400 sheets — bill it in two parts (use the cut-through date).";
   const CHANGED_TEXT = 'Something changed since this screen was drawn — the total has been refreshed; check it and click again.';
   const TAKEN_TEXT = 'Another owner just billed some of these. Back to Billing.';
-  const TERMS = [['receipt', 'Due upon receipt'], ['net15', 'Net 15'], ['net30', 'Net 30']];
+  const TERMS = [['receipt', 'Due upon receipt'], ['net7', 'Net 7'], ['net15', 'Net 15'], ['net30', 'Net 30']];
 
   const esc = s => (typeof escHtml === 'function' ? escHtml(s == null ? '' : s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -53,7 +53,7 @@ const InvoiceScreen = (() => {
   // The due date for a pick. { ok, dueDate, message }
   function dueState({ term, customYmd, invoiceYmd }) {
     if (term === 'custom') {
-      if (!customYmd) return { ok: false, dueDate: null, message: 'Pick a due date, or choose Due upon receipt, Net 15 or Net 30.' };
+      if (!customYmd) return { ok: false, dueDate: null, message: 'Pick a due date, or choose Due upon receipt, Net 7, Net 15 or Net 30.' };
       if (!realYmd(customYmd)) return { ok: false, dueDate: null, message: "That due date isn't a real date." };
       return { ok: true, dueDate: customYmd, message: '' };
     }

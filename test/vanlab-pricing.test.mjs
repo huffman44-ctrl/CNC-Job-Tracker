@@ -288,3 +288,32 @@ test('review: a tiny minus rate that prices to $0 reads "$0 line" everywhere, ne
   assert.equal(VanlabPricing.extraFlag(customLine({ rate: 3 })), null);
   for (const junk of [null, { kind: 'recam', hours: 1 }, { kind: 'custom', quantity: 1 }]) assert.equal(VanlabPricing.extraFlag(junk), null);
 });
+
+// The kit buyer's name rides on the kit line only (Travis 2026-12-11). Fake names only — this repo is public.
+test('buyer name: added to the end of the kit line only', () => {
+  const lines = InvoiceLines.finalize(VanlabPricing.priceOrder(order({ buyerName: 'Jane Testperson' })), {});
+  assert.equal(lines[0].description, 'Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Jane Testperson');
+  const plain = InvoiceLines.finalize(VanlabPricing.priceOrder(order()), {});
+  assert.deepEqual(lines.slice(1).map(l => l.description), plain.slice(1).map(l => l.description));
+  assert.deepEqual(lines.map(l => l.amount), plain.map(l => l.amount));
+});
+
+test('buyer name: hex wording keeps its place before the order number', () => {
+  const lines = InvoiceLines.finalize(VanlabPricing.priceOrder(order({ vanKey: '15', orderNum: '12014', kitSheets: 11, delivery: 'install', hex: true, buyerName: 'Sam Fakename' })), {});
+  assert.equal(lines[0].description, 'Cut Transit Pass. Kit (incl. hex floor) - Order 12014 - Sam Fakename');
+});
+
+test('buyer name: blank, missing or not text leaves the kit line as before', () => {
+  ['', '   ', null, undefined, 42, {}].forEach(buyerName => {
+    const lines = InvoiceLines.finalize(VanlabPricing.priceOrder(order({ buyerName })), {});
+    assert.equal(lines[0].description, 'Cut Mercedes Sprinter 170 N/S Kit - Order 1213');
+  });
+});
+
+test('buyer name: line breaks and tabs become single spaces; a comma is quoted in the CSV', () => {
+  const priced = VanlabPricing.priceOrder(order({ buyerName: '  Testperson,\tJane \r\n Q  ' }));
+  const lines = InvoiceLines.finalize(priced, {});
+  assert.equal(lines[0].description, 'Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q');
+  const csv = InvoiceLines.buildQuickBooksCsv({ number: 3700, customerName: 'VanLab Holdings', invoiceDate: '2026-12-11', dueDate: '2026-12-18', lines });
+  assert.equal(csv.split('\r\n')[1], '3700,VanLab Holdings,12/11/2026,12/18/2026,CNC Router Work,"Cut Mercedes Sprinter 170 N/S Kit - Order 1213 - Testperson, Jane Q",15,125,1875,N,');
+});

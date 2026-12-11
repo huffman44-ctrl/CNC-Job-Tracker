@@ -148,7 +148,7 @@ const SettingsValidate = (() => {
     if (!/^\d+$/.test(seedText) || Number(seedText) < 1) return fail('The last invoice number must be a whole number, 1 or more.');
     const dayText = String(f.weekEndingDay == null ? '' : f.weekEndingDay).trim();
     if (!/^[0-6]$/.test(dayText)) return fail('Pick the day the week ends on.');
-    if (!['receipt', 'net15', 'net30'].includes(f.defaultDue)) return fail('Pick a default due date.');
+    if (!['receipt', 'net7', 'net15', 'net30'].includes(f.defaultDue)) return fail('Pick a default due date.');
     const bs = String(f.billingStartDate || '').trim();
     if (bs && !realDate(bs)) return fail('Billing starts on must be a real date, or blank.');
     return { ok: true, doc: { seedNumber: Number(seedText), weekEndingDay: Number(dayText), defaultDue: f.defaultDue, billingStartDate: bs || null } };
@@ -432,7 +432,7 @@ const SettingsScreen = (() => {
       const iv = OwnerStore.invoicing();
       setVal('settings-inv-seedNumber', iv.seedNumber == null ? '' : iv.seedNumber);
       setVal('settings-inv-weekEndingDay', String(Number.isInteger(iv.weekEndingDay) ? iv.weekEndingDay : 6));
-      setVal('settings-inv-defaultDue', ['receipt', 'net15', 'net30'].includes(iv.defaultDue) ? iv.defaultDue : 'receipt');
+      setVal('settings-inv-defaultDue', ['receipt', 'net7', 'net15', 'net30'].includes(iv.defaultDue) ? iv.defaultDue : 'receipt');
       setVal('settings-inv-billingStartDate', iv.billingStartDate || '');
     }
     byId('settings-invoicing-saved').textContent = savedCaption('invoicing');

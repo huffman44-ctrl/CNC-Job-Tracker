@@ -227,6 +227,7 @@ function makeCard(ep = {}) {
     vanlabPrices: async tok => { calls.prices++; calls.tok = tok; return ep.prices === undefined ? prices() : (typeof ep.prices === 'function' ? ep.prices() : ep.prices); },
     vanlabOrder: async (n, tok) => { calls.orders.push(n); return typeof ep.order === 'function' ? ep.order(n) : (ep.order === undefined ? { orderNum: n, vanKey: '30' } : ep.order); },
   };
+  if (ep.lookup !== undefined) endpoint.lookupOrder = async (n, tok) => { calls.names = (calls.names || []).concat(n); calls.nameTok = tok; return typeof ep.lookup === 'function' ? ep.lookup(n) : ep.lookup; };
   let changes = 0;
   const c = VanlabCard.create();
   c.init({ getIdToken: async () => 'tok', endpoint, onChange: () => { changes++; } });
@@ -435,4 +436,39 @@ test('no credit, no zero: no flags, no note', () => {
   assert.ok(!has(html, 'vl-flag'));
   assert.ok(!has(html, 'vl-credit'));
   assert.ok(!has(html, 'has a credit'));
+});
+
+/* ── the kit buyer's name, from the sticker lookup (2026-12-11; fake names only — public repo) ── */
+test('lookup: the buyer name from the sticker lookup joins the order', async () => {
+  const t = makeCard({ lookup: { orderNum: '1213', customer: 'Jane Testperson' } });
+  await t.c.ensureLookups(['1213']);
+  assert.deepEqual(t.c.orders['1213'], { orderNum: '1213', vanKey: '30', buyerName: 'Jane Testperson' });
+  assert.deepEqual(t.calls.names, ['1213']);
+  assert.equal(t.calls.nameTok, 'tok');
+});
+
+test('lookup: a feed/Order Log conflict still gives the name', async () => {
+  const t = makeCard({ lookup: { conflict: { orderNum: '1213', customer: 'Sam Fakename' } } });
+  await t.c.ensureLookups(['1213']);
+  assert.equal(t.c.orders['1213'].buyerName, 'Sam Fakename');
+});
+
+test('lookup: no name, a failed name lookup, or no lookupOrder leaves the order as before', async () => {
+  for (const lookup of [{ orderNum: '1213', customer: '' }, null, () => { throw new Error('not found'); }]) {
+    const t = makeCard({ lookup });
+    await t.c.ensureLookups(['1213']);
+    assert.deepEqual(t.c.orders['1213'], { orderNum: '1213', vanKey: '30' });
+  }
+  const t = makeCard();
+  await t.c.ensureLookups(['1213']);
+  assert.deepEqual(t.c.orders['1213'], { orderNum: '1213', vanKey: '30' });
+});
+
+test('lookup: a failed or not-found order never gets a name', async () => {
+  let t = makeCard({ order: () => { throw new Error('quota'); }, lookup: { customer: 'Jane Testperson' } });
+  await t.c.ensureLookups(['1213']);
+  assert.deepEqual(t.c.orders['1213'], { error: 'quota' });
+  t = makeCard({ order: { notFound: true }, lookup: { customer: 'Jane Testperson' } });
+  await t.c.ensureLookups(['1213']);
+  assert.deepEqual(t.c.orders['1213'], { notFound: true });
 });

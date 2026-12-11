@@ -23,6 +23,15 @@ const VanlabBillingModel = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+  // The kit buyer's name for the kit line: text only, and blank when it holds an email or a phone number typed in by
+  // mistake (the Sticker Feed's own rule: an '@', or 7+ digits anywhere), so neither can reach a QuickBooks invoice.
+  const buyerNameOf = lookup => {
+    const v = lookup && lookup.buyerName;
+    if (typeof v !== 'string') return '';
+    const s = v.trim();
+    return !s || s.includes('@') || (s.match(/\d/g) || []).length >= 7 ? '' : s;
+  };
+
   // A sheet is a crate sheet when its file name says "crate" (any case).
   const isCrateFile = fileName => /crate/i.test(String(fileName || ''));
 
@@ -211,7 +220,7 @@ const VanlabBillingModel = (() => {
     if (!kitSheetKeys.length) return set('no-kit-sheets', 'Every sheet is ticked as a crate sheet — untick the kit sheets.');
     if (vanKey == null) return set('not-priced', "The CRM doesn't give a van for this order.");
     try {
-      const priced = VPR.priceOrder({ prices, vanKey, orderNum, kitSheets: kitSheetKeys.length, delivery, hex, extras });
+      const priced = VPR.priceOrder({ prices, vanKey, orderNum, kitSheets: kitSheetKeys.length, delivery, hex, extras, buyerName: buyerNameOf(lookup) });
       row.lines = priced.lines; row.total = priced.total; row.pricesSnapshot = clone(prices);
       return set('ready', '');
     } catch (e) {

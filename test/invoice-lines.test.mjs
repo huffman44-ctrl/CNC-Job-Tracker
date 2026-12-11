@@ -98,12 +98,14 @@ test('downloadName', () => {
 test('due dates', () => {
   const d = InvoiceLines.dueDateFor;
   assert.equal(d('2026-10-06', 'receipt'), '2026-10-06');
+  assert.equal(d('2026-10-06', 'net7'), '2026-10-13');
+  assert.equal(d('2026-12-28', 'net7'), '2027-01-04');
   assert.equal(d('2026-10-06', 'net15'), '2026-10-21');
   assert.equal(d('2026-10-06', 'net30'), '2026-11-05');
   assert.equal(d('2026-12-20', 'net15'), '2027-01-04');
   assert.equal(d('2026-10-06', 'custom', '2026-11-30'), '2026-11-30');
   assert.equal(InvoiceLines.addDays('2026-03-01', -1), '2026-02-28');
-  assert.deepEqual(InvoiceLines.DUE_TERMS, { receipt: 0, net15: 15, net30: 30 });
+  assert.deepEqual(InvoiceLines.DUE_TERMS, { receipt: 0, net7: 7, net15: 15, net30: 30 });
 });
 
 test('unknown type throws; register adds a type', () => {

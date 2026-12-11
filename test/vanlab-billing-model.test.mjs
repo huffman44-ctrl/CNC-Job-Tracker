@@ -496,3 +496,20 @@ test('unbilled design/CAM hours on a VanLab job go to needsAttention (VanLab bil
   const b = world({ jobs: { J: { sheets: parts(2), labor: [{ id: 'L1', typeId: 'design', hours: 1.5, status: 'billed' }] } }, customers: CB(), orders: { '1213': lookup() } });
   assert.equal(b.model.needsAttention.length, 0);
 });
+
+// ---- the kit buyer's name (Travis 2026-12-11; fake names only — public repo) ----
+test('buyer name: the CRM copy name rides on the kit line facts only', () => {
+  const r = one(base({ orders: { '1213': lookup({ buyerName: 'Jane Testperson' }) } }));
+  assert.equal(r.state, 'ready');
+  assert.equal(r.lines[0].facts.buyerName, 'Jane Testperson');
+  assert.ok(r.lines.slice(1).every(l => !('buyerName' in l.facts)));
+  assert.equal(r.total, 3228.28);
+});
+
+test('buyer name: none, blank, or an email/phone typed into the name leaves the kit line as before', () => {
+  [undefined, '', '  ', 'jane@example.com', '555-123-4567', 7].forEach(buyerName => {
+    const r = one(base({ orders: { '1213': lookup({ buyerName }) } }));
+    assert.equal(r.state, 'ready');
+    assert.ok(!('buyerName' in r.lines[0].facts), String(buyerName));
+  });
+});

@@ -183,15 +183,29 @@ const VanlabCard = (() => {
       return loadPrices();
     }
 
+    // The kit buyer's name for the kit line, from the sticker lookup (the billing lookup doesn't carry it).
+    // Never fails the order: no name, a conflict without one, or any error is just ''.
+    async function buyerNameOf(n) {
+      if (!endpoint || typeof endpoint.lookupOrder !== 'function') return '';
+      try {
+        const r = await endpoint.lookupOrder(n, await getIdToken());
+        const c = r && (r.customer !== undefined ? r.customer : r.conflict && r.conflict.customer);
+        return typeof c === 'string' ? c.trim() : '';
+      } catch (e) { return ''; }
+    }
+
     async function lookup(n) {
       const mine = gen;
       const req = seq[n] = (seq[n] || 0) + 1;
       inFlight.add(n);
+      const name = buyerNameOf(n);
       let result;
       try {
         const r = await endpoint.vanlabOrder(n, await getIdToken());
         result = r === null || r === undefined ? { error: NOT_SET_UP } : r;
       } catch (e) { result = { error: failText(e) }; }
+      const buyerName = await name;
+      if (buyerName && !result.error && !result.notFound) result = { ...result, buyerName };
       if (mine !== gen || seq[n] !== req) return;
       inFlight.delete(n);
       orders[n] = result;

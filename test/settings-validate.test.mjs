@@ -85,6 +85,7 @@ test('invoicing: billing start must be a real date or blank; day 0-6; due list',
   assert.equal(V.validateInvoicing(inv({ weekEndingDay: '0' })).ok, true);
   assert.equal(V.validateInvoicing(inv({ defaultDue: 'net45' })).ok, false);
   assert.equal(V.validateInvoicing(inv({ defaultDue: 'net30' })).doc.defaultDue, 'net30');
+  assert.equal(V.validateInvoicing(inv({ defaultDue: 'net7' })).doc.defaultDue, 'net7');
 });
 
 /* ── Non-finite numbers ── */

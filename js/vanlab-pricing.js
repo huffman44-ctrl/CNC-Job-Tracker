@@ -63,7 +63,10 @@ const VanlabPricing = (() => {
       type, quantity, rate: r, amount: P.round2(quantity * r), serviceDate: '', jobKeys: [], facts: { ...base, ...facts },
     });
 
-    add('vanlabKit', kitSheets, cut, {});
+    // The kit buyer's name (from the CRM copy) rides on the kit line only; blank or not text = the line as before.
+    const bn = input && input.buyerName;
+    const buyerName = typeof bn === 'string' ? bn.replace(/[\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    add('vanlabKit', kitSheets, cut, buyerName ? { buyerName } : {});
     if (!install) {
       add('vanlabCrate', crateSheets, cut, {});
       add('vanlabPlywood', plySheets, plyRate, {});
@@ -101,7 +104,7 @@ const VanlabPricing = (() => {
   const reg = (type, describe, qbItem) => IL.register(type, { describe, qbItem: () => qbItem, taxable: () => 'N' });
   const f = line => line.facts || {};
 
-  reg('vanlabKit', l => `Cut ${f(l).vanName} Kit${f(l).hex ? ' (incl. hex floor)' : ''} - Order ${f(l).orderNum}`, ITEM_CNC);
+  reg('vanlabKit', l => `Cut ${f(l).vanName} Kit${f(l).hex ? ' (incl. hex floor)' : ''} - Order ${f(l).orderNum}${f(l).buyerName ? ` - ${f(l).buyerName}` : ''}`, ITEM_CNC);
   reg('vanlabCrate', l => `Cut ${f(l).vanName} Crate`, ITEM_CNC);
   reg('vanlabPlywood', () => 'Plywood For Crate', ITEM_MATERIALS);
   reg('vanlabHardware', () => 'Hardware = Screws, Hinges, Battens, Etc', ITEM_MATERIALS);
